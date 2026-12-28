@@ -33,7 +33,7 @@ PlayerCore ──┬─ FFmpegDecoder            读流、解码、帧队列，�
                                  └─ GLESRender      管理EGLWindow和IRenderLogic
 ```
 
-- PlayerCore: 播放统筹类，负责初始化解码、音视频输出、音视频同步等。控制接口线程安全，对外的回调都在HandlerThread里执行。
+- PlayerCore: 播放统筹类，负责初始化解码、音视频输出、音视频同步等。控制接口线程安全，对外的回调都在TaskQueue里执行。
 - FFmpegDecoder: 解码类，管理文件各轨道切换等。读流、音频解码、视频解码、seek各有一个线程。
 - SyncEngine: 有音频时以音频为主时钟，没有音频时以视频为时钟。负责等待、丢帧，以及判断播放完成（两路都结束才算完成）。
 - VideoPlayer（Kotlin）: 每个实例对应一个独立的PlayerCore，JNI（`platform/android/native-lib.cpp`）通过句柄区分，没有全局状态，所以多个页面可以同时存在。

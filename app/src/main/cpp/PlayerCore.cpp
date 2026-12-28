@@ -9,7 +9,7 @@
 #include "interface/IVideoOutput.h"
 #include "platform/Log.h"
 #include "platform/OutputFactory.h"
-#include "util/HandlerThread.h"
+#include "util/TaskQueue.h"
 
 #define TAG "PlayerCore"
 
@@ -19,7 +19,7 @@ static constexpr int64_t PROGRESS_INTERVAL_MS = 200;
 
 PlayerCore::PlayerCore() : sync(this) {
     av_log_set_callback(ffmpegLogCallback);
-    handler = new HandlerThread();
+    taskQueue = new TaskQueue();
     decoder = new FFmpegDecoder();
     decoder->setAudioStreamCallback(this);
     decoder->setVideoStreamCallback(this);
@@ -29,8 +29,8 @@ PlayerCore::PlayerCore() : sync(this) {
 PlayerCore::~PlayerCore() {
     LOGD(TAG, "~PlayerCore");
     close();
-    // 消息线程可能还在处理播放完成，会用到decoder，要先停
-    delete handler;
+    // 队列里可能还在处理播放完成，会用到decoder，要先停
+    delete taskQueue;
     delete decoder;
 }
 
@@ -355,7 +355,7 @@ void PlayerCore::onFormatChanged(const VideoFormat *format) {
 // region callback
 
 void PlayerCore::notify(function<void(IPlayCallback *)> &&action) {
-    handler->post([this, action = std::move(action)] {
+    taskQueue->post([this, action = std::move(action)] {
         lock_guard<recursive_mutex> lock(callbackMutex);
         if (playCallback) {
             action(playCallback);
@@ -403,7 +403,7 @@ void PlayerCore::checkCompleted() {
     if (completed.exchange(true)) {
         return;
     }
-    handler->post([this, gen = generation.load()] { handleCompleted(gen); });
+    taskQueue->post([this, gen = generation.load()] { handleCompleted(gen); });
 }
 
 void PlayerCore::handleCompleted(int gen) {

@@ -3,6 +3,9 @@
 //
 
 #include "JavaStateListener.h"
+
+#include <pthread.h>
+
 #include "platform/Log.h"
 
 #define TAG "JavaStateListener"
@@ -25,7 +28,11 @@ void JavaStateListener::runWithEnv(Action &&action) {
     JNIEnv *env = nullptr;
     bool needDetach = false;
     if (vm->GetEnv((void **) &env, JNI_VERSION_1_6) == JNI_EDETACHED) {
-        if (vm->AttachCurrentThread(&env, nullptr) != 0) {
+        // 不传名字的话，虚拟机会自动起一个，把线程原来的名字覆盖掉
+        char name[16] = {};
+        const bool hasName = pthread_getname_np(pthread_self(), name, sizeof(name)) == 0;
+        JavaVMAttachArgs args{JNI_VERSION_1_6, name, nullptr};
+        if (vm->AttachCurrentThread(&env, hasName ? &args : nullptr) != 0) {
             LOGE(TAG, "attach current thread failed");
             return;
         }

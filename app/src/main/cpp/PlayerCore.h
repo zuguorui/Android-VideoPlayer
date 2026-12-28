@@ -17,14 +17,15 @@
 #include "model/VideoStreamInfo.h"
 
 class FFmpegDecoder;
-class HandlerThread;
 class IAudioOutput;
 class IVideoOutput;
+class TaskQueue;
 
 /**
  * 播放统筹类，把解码器、音视频输出和音画同步组合在一起。
  *
  * 对外的控制接口线程安全。时间单位都是微秒。
+ * 不能在IPlayCallback的回调里直接删除PlayerCore，回调返回后还会用到它的成员。
  */
 class PlayerCore : private IAudioStreamCallback, private IVideoStreamCallback, private IFFmpegDecoderCallback {
 public:
@@ -146,7 +147,7 @@ private:
     std::mutex controlLock;
 
     /// 只执行对外的回调和播放完成的处理
-    HandlerThread *handler = nullptr;
+    TaskQueue *taskQueue = nullptr;
     FFmpegDecoder *decoder = nullptr;
     IAudioOutput *audioOutput = nullptr;
     IVideoOutput *videoOutput = nullptr;
