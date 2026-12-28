@@ -6,8 +6,6 @@
 
 #include <stdlib.h>
 
-#include "AudioParameter.h"
-#include "VideoParameter.h"
 #include <android/native_window.h>
 #include <vector>
 #include <mutex>
@@ -52,7 +50,7 @@ private:
 
     const static int BUFFER_SIZE = 1024 * 1024;
 
-    static int writeCallback(void *opaque, uint8_t *buf, int bufSize);
+    static int writeCallback(void *opaque, const uint8_t *buf, int bufSize);
 
     bool initRtmp();
     void releaseRtmp();

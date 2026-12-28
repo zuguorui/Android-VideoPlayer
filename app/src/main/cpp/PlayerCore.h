@@ -1,0 +1,191 @@
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <vector>
+
+#include "defines/ScaleType.h"
+#include "interface/IAudioStreamCallback.h"
+#include "interface/IFFmpegDecoderCallback.h"
+#include "interface/IPlayCallback.h"
+#include "interface/IVideoStreamCallback.h"
+#include "model/AudioStreamInfo.h"
+#include "model/FileDesc.h"
+#include "model/FrameWrapper.h"
+#include "model/VideoStreamInfo.h"
+
+class FFmpegDecoder;
+class HandlerThread;
+class IAudioOutput;
+class IVideoOutput;
+
+/**
+ * 播放统筹类，把解码器、音视频输出和音画同步组合在一起。
+ *
+ * 对外的控制接口线程安全。时间单位都是微秒。
+ */
+class PlayerCore : private IAudioStreamCallback, private IVideoStreamCallback, private IFFmpegDecoderCallback {
+public:
+    PlayerCore();
+    ~PlayerCore() override;
+    PlayerCore(const PlayerCore &) = delete;
+    PlayerCore &operator=(const PlayerCore &) = delete;
+
+    /// 平台相关的显示目标，Android为ANativeWindow。下一次open时生效，在那之前必须保持有效
+    void setSurface(void *surface);
+    void setScreenSize(int width, int height);
+    void setVideoScaleType(ScaleType type);
+    /// 返回后不会再调用旧的callback
+    void setPlayCallback(IPlayCallback *callback);
+
+    bool open(const FileDesc &fileDesc);
+    void close();
+
+    bool play();
+    void pause();
+    /// 异步执行，完成后回调onSeekStateChanged(false)
+    void seek(int64_t ptsUS);
+    bool isPlaying();
+
+    int64_t getDurationUS();
+    int64_t getPositionUS();
+
+    std::vector<AudioStreamInfo> getAudioStreamsInfo();
+    std::vector<VideoStreamInfo> getVideoStreamsInfo();
+
+    int getCurrentVideoStreamIndex();
+    int getCurrentAudioStreamIndex();
+
+    /// 切换轨道，序号不存在则关闭该类轨道
+    bool selectVideoStream(int streamIndex);
+    bool selectAudioStream(int streamIndex);
+
+    /**
+     * 音画同步。从FFmpegDecoder取帧，按媒体时钟决定何时交给输出端。
+     *
+     * 有音频时以音频为主时钟；没有音频，或者音频还没有开始时，以视频为时钟。
+     * requireAudio在音频线程调用，requireVideo在渲染线程调用。
+     */
+    class SyncEngine {
+    public:
+        explicit SyncEngine(PlayerCore *owner);
+        ~SyncEngine();
+        SyncEngine(const SyncEngine &) = delete;
+        SyncEngine &operator=(const SyncEngine &) = delete;
+
+        /// 清除时钟和手里的帧
+        void reset();
+        /// 暂停时冻结时钟
+        void setRunning(bool running);
+        /// 时钟还没有建立时返回false
+        bool getMediaClock(int64_t &ptsUS);
+
+        bool isAudioEOS() const { return audioEOS; }
+        bool isVideoEOS() const { return videoEOS; }
+
+        static FrameWrapper *requireAudio(void *userData);
+        static void updateAudioPts(void *userData, int64_t ptsUS, int64_t durationUS);
+        static FrameWrapper *requireVideo(void *userData);
+        static void updateVideoPts(void *userData, int64_t ptsUS);
+
+    private:
+        struct Clock {
+            bool valid = false;
+            int64_t ptsUS = 0;
+            int64_t updateTimeUS = 0;
+            /// 最多可以外推的时长。数据断供时时钟会停在这里
+            int64_t maxElapsedUS = 0;
+        };
+
+        PlayerCore *owner;
+
+        /// 保护时钟
+        std::mutex clockMutex;
+        Clock audioClock;
+        Clock videoClock;
+        bool running = false;
+        int64_t frozenAtUS = 0;
+        /// 音频时间戳发生了回退（例如拼接的流），需要丢弃还停留在旧时间线上的视频帧
+        std::atomic_bool clockJumpedBack{false};
+
+        std::mutex audioMutex;
+        FrameWrapper *pendingAudioFrame = nullptr;
+        /// 音频从什么时候开始等待视频，0表示没有在等
+        int64_t audioBlockedSinceUS = 0;
+        /// 已经送出的音频在什么时间戳结束
+        int64_t audioEndPtsUS = 0;
+
+        std::mutex videoMutex;
+        FrameWrapper *pendingVideoFrame = nullptr;
+
+        std::atomic_bool firstVideoShown{false};
+        /// 视频解码跟不上，让音频停下来等
+        std::atomic_bool starveAudio{false};
+        std::atomic<int64_t> lastShownVideoPts{0};
+        /// 音频数据已经全部送出，正在等设备把缓存里的声音放完
+        std::atomic_bool audioDraining{false};
+        std::atomic_bool audioEOS{false};
+        std::atomic_bool videoEOS{false};
+
+        FrameWrapper *requireAudioImpl();
+        FrameWrapper *requireVideoImpl();
+        void updateAudioPtsImpl(int64_t ptsUS, int64_t durationUS);
+        void updateVideoPtsImpl(int64_t ptsUS);
+
+        bool shouldHoldAudio(int64_t ptsUS);
+        bool canTakeFrames() const;
+
+        int64_t nowLocked() const;
+        int64_t clockValueLocked(const Clock &clock, bool limitElapsed) const;
+    };
+
+private:
+    /// 串行化所有控制操作。渲染线程、音频线程和seek线程都不能获取它，否则停止它们时会死锁
+    std::mutex controlLock;
+
+    /// 只执行对外的回调和播放完成的处理
+    HandlerThread *handler = nullptr;
+    FFmpegDecoder *decoder = nullptr;
+    IAudioOutput *audioOutput = nullptr;
+    IVideoOutput *videoOutput = nullptr;
+    SyncEngine sync;
+
+    std::recursive_mutex callbackMutex;
+    IPlayCallback *playCallback = nullptr;
+
+    void *surface = nullptr;
+    int screenWidth = 0;
+    int screenHeight = 0;
+    ScaleType videoScaleType = ScaleType::FIT;
+
+    bool opened = false;
+    std::atomic_bool hasAudio{false};
+    std::atomic_bool hasVideo{false};
+    std::atomic_bool completed{false};
+    /// 每次open/close/seek后变化，用来识别过期的播放完成消息
+    std::atomic<int> generation{0};
+    std::atomic<int64_t> lastSeekUS{0};
+    std::atomic<int64_t> lastProgressMS{-1};
+
+    void closeLocked();
+    void pauseLocked();
+    void resumeOutputs();
+    void closeAudioOutput();
+    void closeVideoOutput();
+    /// 输出端打不开时关闭对应的轨道，否则另一路会一直等它
+    void dropTracksWithoutOutput();
+    /// 切换轨道后，回到当前位置重新读取数据
+    void refreshAfterSelect();
+
+    void notify(std::function<void(IPlayCallback *)> &&action);
+    void maybeReportProgress();
+    void checkCompleted();
+    void handleCompleted(int gen);
+
+    void onFormatChanged(const AudioFormat *format) override;
+    AVBufferRef *onPrepareHWDevice(const AVCodecParameters *params) override;
+    void onFormatChanged(const VideoFormat *format) override;
+    void onSeekStateChanged(bool isSeeking) override;
+};

@@ -3,7 +3,7 @@
 //
 
 #include "BufferBitReader.h"
-#include "Log.h"
+#include "platform/Log.h"
 
 using namespace std;
 

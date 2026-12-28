@@ -4,7 +4,7 @@
 
 #include "h264_nal.h"
 
-#include "Log.h"
+#include "platform/Log.h"
 
 #define TAG "H264_NAL"
 

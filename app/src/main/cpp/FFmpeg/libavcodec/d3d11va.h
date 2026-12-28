@@ -45,9 +45,6 @@
  * @{
  */
 
-#define FF_DXVA2_WORKAROUND_SCALING_LIST_ZIGZAG 1 ///< Work around for Direct3D11 and old UVD/UVD+ ATI video cards
-#define FF_DXVA2_WORKAROUND_INTEL_CLEARVIDEO    2 ///< Work around for Direct3D11 and old Intel GPUs with ClearVideo interface
-
 /**
  * This structure is used to provides the necessary configurations and data
  * to the Direct3D11 FFmpeg HWAccel implementation.
@@ -68,7 +65,7 @@ typedef struct AVD3D11VAContext {
     ID3D11VideoContext *video_context;
 
     /**
-     * D3D11 configuration used to setFormat the decoder
+     * D3D11 configuration used to create the decoder
      */
     D3D11_VIDEO_DECODER_CONFIG *cfg;
 
@@ -78,7 +75,7 @@ typedef struct AVD3D11VAContext {
     unsigned surface_count;
 
     /**
-     * The array of Direct3D surfaces used to setFormat the decoder
+     * The array of Direct3D surfaces used to create the decoder
      */
     ID3D11VideoDecoderOutputView **surface;
 

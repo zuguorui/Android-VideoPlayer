@@ -16,7 +16,7 @@ android {
 
     defaultConfig {
         applicationId = "com.zu.videoplayer"
-        minSdk = 24
+        minSdk = 26
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
@@ -31,14 +31,14 @@ android {
         }
 
         ndk {
-            abiFilters.addAll(arrayOf("armeabi-v7a", "arm64-v8a"))
+            abiFilters.add("arm64-v8a")
         }
     }
 
     externalNativeBuild {
         cmake {
             path("CMakeLists.txt")
-            version = "3.10.2"
+            version = "3.22.1"
         }
     }
 
@@ -70,7 +70,7 @@ android {
         viewBinding = true
     }
 
-    ndkVersion = "21.4.7075529"
+    ndkVersion = "30.0.16248370"
 }
 
 dependencies {
@@ -85,7 +85,7 @@ dependencies {
     implementation("com.jakewharton.timber:timber:5.0.1")
     implementation("io.reactivex.rxjava2:rxandroid:2.1.1")
     implementation("io.reactivex.rxjava2:rxjava:2.2.16")
-    implementation("com.google.oboe:oboe:1.6.1")
+    implementation("com.google.oboe:oboe:1.9.3")
     implementation("com.guolindev.permissionx:permissionx:1.8.0")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
 }

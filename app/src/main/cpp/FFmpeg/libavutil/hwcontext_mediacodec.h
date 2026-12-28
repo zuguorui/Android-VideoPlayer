@@ -35,7 +35,7 @@ typedef struct AVMediaCodecDeviceContext {
     /**
      * Pointer to ANativeWindow.
      *
-     * It both surface and native_window is NULL, try to setFormat it
+     * It both surface and native_window is NULL, try to create it
      * automatically if create_window is true and OS support
      * createPersistentInputSurface.
      *

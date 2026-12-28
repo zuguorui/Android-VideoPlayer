@@ -3,7 +3,7 @@
 //
 
 #include "RtmpPusher.h"
-#include "Log.h"
+#include "platform/Log.h"
 
 #define TAG "RtmpPusher"
 
@@ -117,7 +117,7 @@ void RtmpPusher::releaseRtmp() {
     }
 }
 
-int RtmpPusher::writeCallback(void *opaque, uint8_t *buf, int bufSize) {
+int RtmpPusher::writeCallback(void *opaque, const uint8_t *buf, int bufSize) {
     RtmpPusher *context = (RtmpPusher *)opaque;
     if (!context->rtmp) {
         return 0;

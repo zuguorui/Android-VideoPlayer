@@ -1,0 +1,141 @@
+//
+// Created by 祖国瑞 on 2022/12/6.
+//
+
+#include "GLESRender.h"
+
+#include <utility>
+
+#include "platform/Log.h"
+#include "render_logic/OES_RenderLogic.h"
+#include "render_logic/SemiPlanar_RenderLogic.h"
+#include "render_logic/YUV420P_RenderLogic.h"
+
+#define TAG "GLESRender"
+
+GLESRender::~GLESRender() {
+    release();
+}
+
+bool GLESRender::isFormatSupported(AVPixelFormat format) {
+    switch (format) {
+        case AV_PIX_FMT_MEDIACODEC:
+        case AV_PIX_FMT_YUV420P:
+        case AV_PIX_FMT_YUVJ420P:
+        case AV_PIX_FMT_NV12:
+        case AV_PIX_FMT_NV21:
+            return true;
+        default:
+            return false;
+    }
+}
+
+void GLESRender::config(ANativeWindow *newWindow, const VideoFormat &format, std::shared_ptr<HWImageReader> reader) {
+    window = newWindow;
+    videoFormat = format;
+    imageReader = std::move(reader);
+}
+
+void GLESRender::setScreenSize(int width, int height) {
+    screenWidth = width;
+    screenHeight = height;
+}
+
+void GLESRender::setScaleType(ScaleType type) {
+    scaleType = type;
+}
+
+bool GLESRender::prepareWindow(const FrameWrapper *frame) {
+    const AVFrame *avFrame = frame->frame();
+    // 硬件帧的像素格式看不出位深，使用流信息里的
+    const int bitDepth = avFrame->format == AV_PIX_FMT_MEDIACODEC
+                         ? videoFormat.bitDepth
+                         : videoFormatBitDepth((AVPixelFormat) avFrame->format);
+    // 解码器给出的信息更准确，没有时才用容器里的
+    const AVColorTransferCharacteristic colorTrc =
+            avFrame->color_trc != AVCOL_TRC_UNSPECIFIED ? avFrame->color_trc : videoFormat.colorTrc;
+
+    if (eglWindow.isReady() && bitDepth == windowBitDepth && colorTrc == windowColorTrc) {
+        return true;
+    }
+    releaseRenderLogic();
+    windowBitDepth = bitDepth;
+    windowColorTrc = colorTrc;
+    return eglWindow.create(window, bitDepth, colorTrc);
+}
+
+bool GLESRender::prepareRenderLogic(const FrameWrapper *frame) {
+    if (renderLogic && renderFormat == frame->format()) {
+        return true;
+    }
+    releaseRenderLogic();
+
+    renderFormat = frame->format();
+    switch (renderFormat) {
+        case AV_PIX_FMT_MEDIACODEC:
+            renderLogic = new OES_RenderLogic(imageReader);
+            break;
+        case AV_PIX_FMT_YUV420P:
+        case AV_PIX_FMT_YUVJ420P:
+            renderLogic = new YUV420P_RenderLogic();
+            break;
+        case AV_PIX_FMT_NV12:
+        case AV_PIX_FMT_NV21:
+            renderLogic = new SemiPlanar_RenderLogic(renderFormat == AV_PIX_FMT_NV21);
+            break;
+        default:
+            LOGE(TAG, "unsupported pixel format: %s", av_get_pix_fmt_name((AVPixelFormat) renderFormat));
+            return false;
+    }
+    if (!renderLogic->isReady()) {
+        LOGE(TAG, "%s is not ready", renderLogic->name());
+        releaseRenderLogic();
+        return false;
+    }
+    LOGI(TAG, "use %s for %s", renderLogic->name(), av_get_pix_fmt_name((AVPixelFormat) renderFormat));
+    return true;
+}
+
+bool GLESRender::refresh(const FrameWrapper *frame) {
+    if (!prepareWindow(frame) || !prepareRenderLogic(frame)) {
+        return false;
+    }
+    if (!renderLogic->update(frame)) {
+        return false;
+    }
+    renderLogic->setFrameSize(frame->width(), frame->height());
+    renderLogic->setRotation(videoFormat.rotate);
+    hasContent = true;
+    return drawAndSwap();
+}
+
+void GLESRender::redraw() {
+    if (hasContent) {
+        drawAndSwap();
+    }
+}
+
+bool GLESRender::drawAndSwap() {
+    int width = screenWidth, height = screenHeight;
+    if (width <= 0 || height <= 0) {
+        // 外部没有设置过尺寸
+        eglWindow.getSize(width, height);
+    }
+    renderLogic->setScreenSize(width, height);
+    renderLogic->setScaleType(scaleType);
+    renderLogic->draw();
+    return eglWindow.swapBuffer();
+}
+
+void GLESRender::releaseRenderLogic() {
+    delete renderLogic;
+    renderLogic = nullptr;
+    renderFormat = AV_PIX_FMT_NONE;
+    hasContent = false;
+}
+
+void GLESRender::release() {
+    releaseRenderLogic();
+    eglWindow.release();
+    imageReader.reset();
+}

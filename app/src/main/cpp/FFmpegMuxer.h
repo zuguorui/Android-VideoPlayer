@@ -6,8 +6,6 @@
 
 #include <stdlib.h>
 
-#include "AudioParameter.h"
-#include "VideoParameter.h"
 #include <android/native_window.h>
 #include <vector>
 #include <mutex>

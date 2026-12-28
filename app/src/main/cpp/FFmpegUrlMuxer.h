@@ -1,7 +1,7 @@
 //
 // Created by zu on 2024/8/10.
 //
-#pragma once1
+#pragma once
 
 #include "FFmpegMuxer.h"
 

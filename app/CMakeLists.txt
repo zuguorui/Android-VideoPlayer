@@ -18,19 +18,32 @@ endif ()
 
 file(GLOB CPP_FILES
         "src/main/cpp/*.cpp",
-        "src/main/cpp/recorder/*.cpp",
-        "src/main/cpp/output/android/video/*.cpp",
-        "src/main/cpp/output/android/audio/*.cpp",
-        "src/main/cpp/output/android/video/render_logic/*.cpp"
+        "src/main/cpp/base/*.cpp",
+        "src/main/cpp/defines/*.cpp",
+        "src/main/cpp/interface/*.cpp",
+        "src/main/cpp/model/*.cpp",
+        "src/main/cpp/platform/*.cpp",
+        "src/main/cpp/platform/android/*.cpp",
+        "src/main/cpp/platform/android/audio_output/*.cpp",
+        "src/main/cpp/platform/android/video_output/*.cpp",
+        "src/main/cpp/platform/android/video_output/render_logic/*.cpp",
+        "src/main/cpp/util/*.cpp",
         "src/main/cpp/librtmp/*.c"
         "src/main/cpp/h264_analyze/*.cpp"
         )
 
-include_directories("src/main/cpp/FFmpeg/")
+
 include_directories("src/main/cpp/")
-include_directories("src/main/cpp/recorder/")
-include_directories("src/main/cpp/iconv/")
-include_directories("src/main/cpp/output/")
+include_directories("src/main/cpp/base/")
+include_directories("src/main/cpp/defines/")
+include_directories("src/main/cpp/interface/")
+include_directories("src/main/cpp/model/")
+include_directories("src/main/cpp/platform/")
+include_directories("src/main/cpp/platform/android/")
+include_directories("src/main/cpp/platform/android/audio_output/")
+include_directories("src/main/cpp/platform/android/video_output/")
+include_directories("src/main/cpp/platform/android/video_output/render_logic/")
+include_directories("src/main/cpp/FFmpeg/")
 include_directories("src/main/cpp/librtmp/")
 include_directories("src/main/cpp/openssl/")
 include_directories("src/main/cpp/h264_analyze/")
@@ -83,20 +96,12 @@ target_link_libraries( # Specifies the target library.
         EGL
         z
         oboe::oboe
-#        ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libcharset.so
-#        ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libiconv.so
-        ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libfdk-aac.so
-        ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libmp3lame.so
-        ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libx264.so
-        ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libx265.so
-        ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libaom.so
         ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libavformat.so
         ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libavfilter.so
         ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libavcodec.so
         ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libavutil.so
         ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libswresample.so
         ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libswscale.so
-        ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libpostproc.so
         ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libcrypto.so
         ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libssl.so
         )

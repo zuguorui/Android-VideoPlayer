@@ -41,21 +41,21 @@ class PlayActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityPlayBinding
 
+    private lateinit var player: VideoPlayer
+
     private var surfaceViewCallback: SurfaceHolder.Callback = object : SurfaceHolder.Callback {
         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-            nSetSize(width, height)
-
+            player.setSize(width, height)
         }
 
         override fun surfaceDestroyed(holder: SurfaceHolder) {
-//            nReleaseSurface()
         }
 
         override fun surfaceCreated(holder: SurfaceHolder) {
-            nSetSurface(holder!!.surface)
-            nOpenFile(filePath!!)
+            player.setSurface(holder.surface)
+            player.open(filePath!!)
             runOnUiThread {
-                var duration = nGetDuration()
+                var duration = player.getDuration()
                 binding.seekPos.max = (duration / 1000).toInt()
                 binding.tvDuration.text = formatDuration(duration)
             }
@@ -92,7 +92,7 @@ class PlayActivity : AppCompatActivity() {
                         Timber.d("PLAY_STATE_COMPLETE")
                         binding.btnPlay.text = "播放"
                         isPlaying = false
-                        nSeek(0)
+                        player.seek(0)
                     }
 
                     PLAY_STATE_SEEK_START -> {
@@ -159,7 +159,7 @@ class PlayActivity : AppCompatActivity() {
 
         filePath = intent.getStringExtra("url")
 
-        nInit()
+        player = VideoPlayer()
         binding.btnPlay.text = "播放"
         addSurfaceView()
 
@@ -170,9 +170,9 @@ class PlayActivity : AppCompatActivity() {
     private fun initViews() {
         binding.btnPlay.setOnClickListener {
             if (isPlaying) {
-                nStop()
+                player.pause()
             } else {
-                nStart()
+                player.start()
             }
         }
 
@@ -188,26 +188,28 @@ class PlayActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
                 //seekBar max is second, need translate to ms.
                 var progress = seekBar!!.progress
-                nSeek((progress * 1000).toLong())
+                player.seek((progress * 1000).toLong())
             }
         })
     }
 
     override fun onResume() {
         super.onResume()
-        nSetPlayStateListener(playListener)
-
+        player.setListener(playListener)
     }
 
     override fun onPause() {
         super.onPause()
-        nRemovePlayStateListener()
+        player.setListener(null)
+        if (isFinishing) {
+            // onDestroy可能要过一会才执行，先停下来，避免和新打开的页面同时出声
+            player.pause()
+        }
     }
 
     override fun onDestroy() {
         Timber.d("onDestroy")
-        nStop()
-        nDestroy()
+        player.release()
         super.onDestroy()
     }
 
@@ -234,28 +236,9 @@ class PlayActivity : AppCompatActivity() {
         binding.rootLayout.addView(surfaceView, 0)
     }
 
-
-    external fun nInit()
-    external fun nDestroy()
-    external fun nStart()
-    external fun nStop()
-    external fun nOpenFile(filePath: String): Boolean
-    external fun nSetSurface(surfaceView: Any)
-    external fun nSetSize(width: Int, height: Int)
-    external fun nSeek(position: Long)
-    external fun nGetDuration(): Long
-    external fun nSetPlayStateListener(listener: Any)
-    external fun nRemovePlayStateListener()
-    external fun nIsPlaying(): Boolean
-
-
     companion object {
         private val TAG = "PlayActivity"
         const val PROGRESS_UPDATE: Int = 1
         const val PLAY_STATE_UPDATE: Int = 2
-
-        init {
-            System.loadLibrary("native-lib")
-        }
     }
 }

@@ -3,7 +3,7 @@
 //
 
 #include "FFmpegMuxer.h"
-#include "Log.h"
+#include "platform/Log.h"
 #include "BufferBitReader.h"
 #include "h264_nal.h"
 #include <iostream>

@@ -1,0 +1,82 @@
+//
+// Created by incus on 2020-04-21.
+//
+
+#pragma once
+
+#include <atomic>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <thread>
+
+#include <android/native_window.h>
+
+#include "GLESRender.h"
+#include "HWImageReader.h"
+#include "VsyncSource.h"
+#include "interface/IVideoOutput.h"
+
+/**
+ * 基于OpenGL ES的视频输出。渲染线程跟随vsync，每次取一帧来显示。
+ */
+class OpenGLESPlayer2 : public IVideoOutput, private IVsyncListener {
+public:
+    /// 会增加window的引用计数，直到析构
+    explicit OpenGLESPlayer2(ANativeWindow *window);
+    ~OpenGLESPlayer2() override;
+    OpenGLESPlayer2(const OpenGLESPlayer2 &) = delete;
+    OpenGLESPlayer2 &operator=(const OpenGLESPlayer2 &) = delete;
+
+    AVBufferRef *prepareHWDevice(const AVCodecParameters *params) override;
+
+    bool open(const VideoFormat &format, const VideoOutputCallback &callback) override;
+
+    void close() override;
+
+    void resume() override;
+
+    void pause() override;
+
+    void flush() override;
+
+    void setScreenSize(int width, int height) override;
+
+    void setScaleType(ScaleType type) override;
+
+private:
+    ANativeWindow *window = nullptr;
+    std::shared_ptr<HWImageReader> imageReader;
+    VideoFormat videoFormat;
+    VideoOutputCallback callback;
+
+    std::thread *renderThread = nullptr;
+
+    /// 用来唤醒渲染线程，保护wakeRequested和vsyncArrived
+    std::mutex wakeMutex;
+    std::condition_variable wakeCond;
+    bool wakeRequested = false;
+    bool vsyncArrived = false;
+
+    std::atomic_bool exitFlag{false};
+    std::atomic_bool running{false};
+    std::atomic_bool needRedraw{false};
+    std::atomic_int screenWidth{0};
+    std::atomic_int screenHeight{0};
+    std::atomic<ScaleType> scaleType{ScaleType::FIT};
+
+    /// 渲染一帧期间持有，flush通过它等待渲染结束
+    std::mutex renderMutex;
+
+    // 以下只在渲染线程访问
+    GLESRender *render = nullptr;
+    int failedCount = 0;
+
+    void wakeUp();
+
+    void renderLoop();
+
+    void onVsync() override;
+
+    void renderFrame();
+};

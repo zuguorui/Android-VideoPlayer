@@ -45,9 +45,6 @@
  * @{
  */
 
-#define FF_DXVA2_WORKAROUND_SCALING_LIST_ZIGZAG 1 ///< Work around for DXVA2 and old UVD/UVD+ ATI video cards
-#define FF_DXVA2_WORKAROUND_INTEL_CLEARVIDEO    2 ///< Work around for DXVA2 and old Intel GPUs with ClearVideo interface
-
 /**
  * This structure is used to provides the necessary configurations and data
  * to the DXVA2 FFmpeg HWAccel implementation.
@@ -61,7 +58,7 @@ struct dxva_context {
     IDirectXVideoDecoder *decoder;
 
     /**
-     * DXVA2 configuration used to setFormat the decoder
+     * DXVA2 configuration used to create the decoder
      */
     const DXVA2_ConfigPictureDecode *cfg;
 
@@ -71,7 +68,7 @@ struct dxva_context {
     unsigned surface_count;
 
     /**
-     * The array of Direct3D surfaces used to setFormat the decoder
+     * The array of Direct3D surfaces used to create the decoder
      */
     LPDIRECT3DSURFACE9 *surface;
 

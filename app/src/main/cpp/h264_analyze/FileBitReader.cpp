@@ -6,7 +6,7 @@
 
 #include <algorithm>
 
-#include "Log.h"
+#include "platform/Log.h"
 
 #include <cstdio>
 #include <cmath>
