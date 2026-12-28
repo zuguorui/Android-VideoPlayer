@@ -5,6 +5,7 @@ import android.app.ActivityManager.AppTask
 import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.appcompat.app.AppCompatActivity
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.core.app.ActivityCompat
@@ -104,8 +105,13 @@ class MainActivity : AppCompatActivity() {
     fun listPermissions(): ArrayList<String>
     {
         var result = ArrayList<String>()
-        result.add(Manifest.permission.READ_EXTERNAL_STORAGE)
-        result.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            // Android 13 起旧的存储权限失效，读视频需要单独的媒体权限
+            result.add(Manifest.permission.READ_MEDIA_VIDEO)
+        } else {
+            result.add(Manifest.permission.READ_EXTERNAL_STORAGE)
+            result.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
         result.add(Manifest.permission.INTERNET)
         result.add(Manifest.permission.CAMERA)
         result.add(Manifest.permission.RECORD_AUDIO)
