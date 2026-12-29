@@ -7,15 +7,21 @@ import android.os.Handler
 import android.os.Message
 import android.view.*
 import android.widget.SeekBar
+import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.enableEdgeToEdge
+import androidx.appcompat.app.AlertDialog
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.isVisible
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.zu.videoplayer.bean.AudioTrack
 import com.zu.videoplayer.databinding.ActivityPlayBinding
 import timber.log.Timber
+import java.util.Locale
 import kotlin.math.round
 
 fun formatDuration(duration: Long): String {
@@ -58,6 +64,7 @@ class PlayActivity : AppCompatActivity() {
                 var duration = player.getDuration()
                 binding.seekPos.max = (duration / 1000).toInt()
                 binding.tvDuration.text = formatDuration(duration)
+                binding.btnAudioTrack.isVisible = player.getAudioTracks().size > 1
             }
         }
     }
@@ -133,6 +140,8 @@ class PlayActivity : AppCompatActivity() {
 
     private var isSeeking = false
 
+    private var audioTrackDialog: AlertDialog? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -145,15 +154,7 @@ class PlayActivity : AppCompatActivity() {
         window.statusBarColor = 0x60000000.toInt()
 
 
-        // 控制system bars隐藏及外观
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            hide(WindowInsetsCompat.Type.navigationBars())
-            hide(WindowInsetsCompat.Type.statusBars())
-            // 控制状态栏色彩。light代表适配浅色界面，那么状态栏文本就是深色的
-            // isAppearanceLightStatusBars = false
-            // 控制system bars的行为。什么时候隐藏的bars会出现。这里是如果在bar区域滑动，则短暂出现，然后消失。
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        }
+        hideSystemBars(window)
 
 
 
@@ -167,7 +168,21 @@ class PlayActivity : AppCompatActivity() {
 
     }
 
+    /** 控制system bars隐藏及外观 */
+    private fun hideSystemBars(window: Window) {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.navigationBars())
+            hide(WindowInsetsCompat.Type.statusBars())
+            // 控制状态栏色彩。light代表适配浅色界面，那么状态栏文本就是深色的
+            // isAppearanceLightStatusBars = false
+            // 控制system bars的行为。什么时候隐藏的bars会出现。这里是如果在bar区域滑动，则短暂出现，然后消失。
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
     private fun initViews() {
+        binding.btnAudioTrack.setOnClickListener { showAudioTrackDialog() }
+
         binding.btnPlay.setOnClickListener {
             if (isPlaying) {
                 player.pause()
@@ -209,6 +224,7 @@ class PlayActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         Timber.d("onDestroy")
+        audioTrackDialog?.dismiss()
         player.release()
         super.onDestroy()
     }
@@ -224,6 +240,44 @@ class PlayActivity : AppCompatActivity() {
     }
 
 
+    private fun showAudioTrackDialog() {
+        if (audioTrackDialog?.isShowing == true) {
+            return
+        }
+        val tracks = player.getAudioTracks()
+        val labels = tracks.mapIndexed { i, track -> audioTrackLabel(i, track) }.toTypedArray()
+        val current = tracks.indexOfFirst { it.streamIndex == player.getCurrentAudioTrack() }
+        // 使用控制栏的主题，保持深色
+        val dialog = MaterialAlertDialogBuilder(binding.btnAudioTrack.context, R.style.ThemeOverlay_App_PlayerDialog)
+            .setTitle(R.string.audio_track)
+            .setSingleChoiceItems(labels, current) { dialog, which ->
+                dialog.dismiss()
+                if (!player.selectAudioTrack(tracks[which].streamIndex)) {
+                    Toast.makeText(this, R.string.audio_track_not_supported, Toast.LENGTH_SHORT).show()
+                }
+            }
+            .create()
+        // 对话框是单独的窗口，不隐藏的话弹出时system bars会跟着出现
+        dialog.window?.let { hideSystemBars(it) }
+        dialog.show()
+        audioTrackDialog = dialog
+    }
+
+    private fun audioTrackLabel(index: Int, track: AudioTrack): String {
+        val names = listOfNotNull(track.languageName, track.title.trim().ifEmpty { null })
+            .ifEmpty { listOf(getString(R.string.audio_track_number, index + 1)) }
+        val channels = when (track.channelCount) {
+            1 -> getString(R.string.audio_channel_mono)
+            2 -> getString(R.string.audio_channel_stereo)
+            // FFmpeg的布局名称可能带有后缀，例如"5.1(side)"，只显示前面的数字
+            else -> CHANNEL_LAYOUT_NUMBER.find(track.channelLayout)?.value
+                ?: getString(R.string.audio_channel_count, track.channelCount)
+        }
+        return (names + track.codecName.uppercase(Locale.ROOT) + channels)
+            .filter { it.isNotEmpty() }
+            .joinToString(" · ")
+    }
+
     private fun addSurfaceView() {
         surfaceView = SurfaceView(this)
         var holder = surfaceView.holder
@@ -238,6 +292,7 @@ class PlayActivity : AppCompatActivity() {
 
     companion object {
         private val TAG = "PlayActivity"
+        private val CHANNEL_LAYOUT_NUMBER = Regex("""^\d+(\.\d+)+""")
         const val PROGRESS_UPDATE: Int = 1
         const val PLAY_STATE_UPDATE: Int = 2
     }

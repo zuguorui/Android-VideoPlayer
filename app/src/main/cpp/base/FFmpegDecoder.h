@@ -50,7 +50,8 @@ public:
 
     void play();
     void pause();
-    void seek(int64_t ptsUS);
+    /// 默认落在目标之前最近的关键帧。accurate为true时丢弃关键帧到目标之间的数据，从目标位置开始输出
+    void seek(int64_t ptsUS, bool accurate = false);
 
     bool isPlaying() const;
     bool isSeeking() const;
@@ -91,6 +92,8 @@ private:
         PacketWrapper *inflightPacket = nullptr;
         /// 用于推算缺失的时间戳，单位为state.timeBase
         int64_t nextPts = AV_NOPTS_VALUE;
+        /// 精确seek的目标，在它之前结束的帧直接丢弃，单位为state.timeBase。AV_NOPTS_VALUE表示不丢
+        int64_t dropBeforePts = AV_NOPTS_VALUE;
 
         std::thread *decodeThread = nullptr;
         std::atomic_bool stopFlag{false};
@@ -135,6 +138,7 @@ private:
     bool stopSeekFlag = false;
     bool seekPending = false;
     int64_t seekTargetUS = 0;
+    bool seekAccurate = false;
     std::atomic_bool seekingFlag{false};
 
     bool setupStreams();
@@ -164,7 +168,7 @@ private:
     void startSeekThread();
     void stopSeekThread();
     void seekLoop();
-    void doSeek(int64_t posUS);
+    void doSeek(int64_t posUS, bool accurate);
 
     static int decodeInterruptCb(void *opaque);
     static FrameWrapper *popFrame(Track &track);

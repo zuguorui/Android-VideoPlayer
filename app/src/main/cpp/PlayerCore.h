@@ -59,8 +59,9 @@ public:
     int getCurrentVideoStreamIndex();
     int getCurrentAudioStreamIndex();
 
-    /// 切换轨道，序号不存在则关闭该类轨道
+    /// 切换轨道并从当前位置继续，序号不存在则关闭该类轨道
     bool selectVideoStream(int streamIndex);
+    /// 同上。新的音轨无法播放时恢复原来的音轨，并返回false
     bool selectAudioStream(int streamIndex);
 
     /**
@@ -177,8 +178,10 @@ private:
     void closeVideoOutput();
     /// 输出端打不开时关闭对应的轨道，否则另一路会一直等它
     void dropTracksWithoutOutput();
-    /// 切换轨道后，回到当前位置重新读取数据
-    void refreshAfterSelect();
+    /// 更换音频轨和对应的输出，解码器和输出都能打开才算成功
+    bool switchAudioStreamLocked(int streamIndex);
+    /// 切换轨道后，从position重新读取数据
+    void refreshAfterSelect(int64_t position);
 
     void notify(std::function<void(IPlayCallback *)> &&action);
     void maybeReportProgress();

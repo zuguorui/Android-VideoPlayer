@@ -65,6 +65,24 @@ MediaCodec → AImageReader的Surface → AImage → AHardwareBuffer → EGLImag
 
 软解支持YUV420P、YUVJ420P、NV12、NV21，通过PBO上传纹理，YUV转RGB的矩阵按帧的色彩空间和范围计算。
 
+### 多声道
+
+超过两个声道的音频，由`OboePlayer`通过`AudioConverter`（swresample）下混为立体声再输出。
+
+不能按源的声道数打开音频流。AAudio只指定声道数时，多声道数据会被当作没有含义的编号声道，打开不会失败，但扬声器和耳机只播放前两个，而影片的人声主要在中置声道，结果就是只有背景音没有人声。指定声道含义的接口要Android 12L以上才有，也查不到当前设备真实的声道数，所以没有做多声道直出。
+
+### 切换轨道
+
+`PlayerCore::selectAudioStream`、`selectVideoStream`：
+
+```
+等待正在进行的seek → 记下当前位置 → 关闭旧的输出和解码器 → 打开新的 → 精确seek回到记下的位置
+```
+
+- 没有选中的轨道在解封装时就被跳过了，所以新轨道的数据必须seek回来重新读取。
+- 普通seek从关键帧开始播放，用在这里画面会倒退。精确seek（`FFmpegDecoder::seek`的`accurate`）从关键帧开始解码，但丢弃目标位置之前的帧。
+- 新的音轨解码器或音频输出打不开时，恢复原来的音轨。
+
 ### 关闭
 
 顺序不能变：

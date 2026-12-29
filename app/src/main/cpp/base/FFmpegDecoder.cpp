@@ -338,6 +338,7 @@ void FFmpegDecoder::flushTrack(Track &track) {
     delete track.inflightPacket;
     track.inflightPacket = nullptr;
     track.nextPts = AV_NOPTS_VALUE;
+    track.dropBeforePts = AV_NOPTS_VALUE;
     track.failed = false;
     track.packetQueue.clearAndDrain([](PacketWrapper *packet) { delete packet; });
     track.frameQueue.clearAndDrain([](FrameWrapper *frame) { delete frame; });
@@ -412,13 +413,14 @@ void FFmpegDecoder::pause() {
     }
 }
 
-void FFmpegDecoder::seek(int64_t ptsUS) {
+void FFmpegDecoder::seek(int64_t ptsUS, bool accurate) {
     {
         lock_guard<mutex> lock(seekLock);
         if (!seekThread) {
             return;
         }
         seekTargetUS = ptsUS;
+        seekAccurate = accurate;
         seekPending = true;
         seekingFlag = true;
     }
@@ -497,6 +499,7 @@ void FFmpegDecoder::stopSeekThread() {
 void FFmpegDecoder::seekLoop() {
     while (true) {
         int64_t target;
+        bool accurate;
         {
             unique_lock<mutex> lock(seekLock);
             seekCond.wait(lock, [this] { return seekPending || stopSeekFlag; });
@@ -505,8 +508,9 @@ void FFmpegDecoder::seekLoop() {
             }
             seekPending = false;
             target = seekTargetUS;
+            accurate = seekAccurate;
         }
-        doSeek(target);
+        doSeek(target, accurate);
 
         bool finished;
         {
@@ -531,8 +535,8 @@ void FFmpegDecoder::seekLoop() {
     }
 }
 
-void FFmpegDecoder::doSeek(int64_t posUS) {
-    LOGD(TAG, "seek to %.3f s", posUS / 1000000.0);
+void FFmpegDecoder::doSeek(int64_t posUS, bool accurate) {
+    LOGD(TAG, "seek to %.3f s, accurate = %d", posUS / 1000000.0, accurate);
     {
         lock_guard<mutex> lock(workerLock);
         stopWorkersLocked();
@@ -559,6 +563,14 @@ void FFmpegDecoder::doSeek(int64_t posUS) {
     }
     if (ret < 0) {
         LOGE(TAG, "seek failed, err = %s", av_err2str(ret));
+        return;
+    }
+    if (accurate) {
+        for (Track *t : {&audioTrack, &videoTrack}) {
+            if (t->isActive()) {
+                t->dropBeforePts = av_rescale_q(posUS, TIME_BASE_MICRO_SECOND, t->state.timeBase);
+            }
+        }
     }
 }
 
@@ -701,6 +713,15 @@ void FFmpegDecoder::decodeLoop(Track &track) {
             if (ret == 0) {
                 fatalErrorCount = 0;
                 fixFrameTimestamp(track, frame);
+                if (track.dropBeforePts != AV_NOPTS_VALUE) {
+                    // nextPts就是这一帧结束的时间。覆盖目标位置的那一帧要保留
+                    if (track.nextPts <= track.dropBeforePts) {
+                        av_frame_free(&frame);
+                        frameCount++;
+                        continue;
+                    }
+                    track.dropBeforePts = AV_NOPTS_VALUE;
+                }
                 auto *wrapper = new FrameWrapper(frame);
                 track.frameQueue.push(wrapper);
                 frameCount++;

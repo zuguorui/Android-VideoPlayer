@@ -5,4 +5,10 @@
     <string name="title_ffmpeg_mux">FFmpeg mux</string>
     <string name="title_rtmp_push">RTMP直播推流</string>
     <string name="navigate_back">返回</string>
+    <string name="audio_track">音轨</string>
+    <string name="audio_track_number">音轨 %1$d</string>
+    <string name="audio_track_not_supported">无法播放该音轨</string>
+    <string name="audio_channel_mono">单声道</string>
+    <string name="audio_channel_stereo">立体声</string>
+    <string name="audio_channel_count">%1$d 声道</string>
 </resources>

@@ -50,6 +50,13 @@
                 android:text="播放"
 
                 android:id="@+id/btn_play"/>
+            <Button
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:text="@string/audio_track"
+                android:visibility="gone"
+                android:id="@+id/btn_audio_track"/>
         </LinearLayout>
 
     </LinearLayout>

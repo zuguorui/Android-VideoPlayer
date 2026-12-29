@@ -245,21 +245,42 @@ int PlayerCore::getCurrentAudioStreamIndex() {
     return decoder->getCurrentAudioStreamIndex();
 }
 
+bool PlayerCore::switchAudioStreamLocked(int streamIndex) {
+    closeAudioOutput();
+    hasAudio = false;
+    // 成功时会在onFormatChanged里打开audioOutput
+    return decoder->selectAudioStream(streamIndex) && audioOutput;
+}
+
 bool PlayerCore::selectAudioStream(int streamIndex) {
     lock_guard<mutex> lock(controlLock);
     if (!opened) {
         return false;
     }
-    if (streamIndex == decoder->getCurrentAudioStreamIndex()) {
+    const int previous = decoder->getCurrentAudioStreamIndex();
+    if (streamIndex == previous) {
         return true;
     }
     // seek线程会用到audioOutput和videoOutput，等它结束才能更换
     decoder->waitSeekFinished();
-    closeAudioOutput();
-    hasAudio = false;
-    bool success = decoder->selectAudioStream(streamIndex);
-    refreshAfterSelect();
-    notify([=](IPlayCallback *cb) { cb->onStreamChanged(streamIndex); });
+    const int64_t position = getPositionUS();
+
+    const vector<AudioStreamInfo> streams = decoder->getAudioStreamsInfo();
+    const bool exists = any_of(streams.begin(), streams.end(), [=](const AudioStreamInfo &info) {
+        return info.streamIndex == streamIndex;
+    });
+    // 序号不存在就是要关闭音频，没有输出也算成功
+    const bool success = switchAudioStreamLocked(streamIndex) || !exists;
+    if (!success) {
+        LOGE(TAG, "select audio stream %d failed, restore %d", streamIndex, previous);
+        switchAudioStreamLocked(previous);
+    }
+    LOGI(TAG, "current audio stream = %d, position = %.3f s", decoder->getCurrentAudioStreamIndex(),
+         position / 1000000.0);
+    refreshAfterSelect(position);
+    if (success) {
+        notify([=](IPlayCallback *cb) { cb->onStreamChanged(streamIndex); });
+    }
     return success;
 }
 
@@ -272,30 +293,32 @@ bool PlayerCore::selectVideoStream(int streamIndex) {
         return true;
     }
     decoder->waitSeekFinished();
+    const int64_t position = getPositionUS();
     closeVideoOutput();
     hasVideo = false;
     // 释放手里的硬解帧，之后decoder会关闭旧的解码器
-    int64_t position = getPositionUS();
     sync.reset();
-    lastSeekUS = position;
     bool success = decoder->selectVideoStream(streamIndex);
-    refreshAfterSelect();
-    notify([=](IPlayCallback *cb) { cb->onStreamChanged(streamIndex); });
+    refreshAfterSelect(position);
+    if (success) {
+        notify([=](IPlayCallback *cb) { cb->onStreamChanged(streamIndex); });
+    }
     return success;
 }
 
-void PlayerCore::refreshAfterSelect() {
-    const int64_t position = getPositionUS();
+void PlayerCore::refreshAfterSelect(int64_t position) {
+    lastSeekUS = position;
     dropTracksWithoutOutput();
     if (!hasAudio && !hasVideo) {
         return;
     }
+    // 新轨道的数据要从当前位置重新读取，否则要等到读取位置之后才有声音或画面。
+    // 用精确seek，否则画面会退回到前一个关键帧。
+    // 先seek再恢复输出，seek期间输出端取不到帧，不会漏出读取位置之后的声音。
+    decoder->seek(position, true);
     if (decoder->isPlaying()) {
         resumeOutputs();
     }
-    // 新轨道的数据要从当前位置重新读取，否则要等到读取位置之后才有声音或画面
-    lastSeekUS = position;
-    decoder->seek(position);
 }
 
 void PlayerCore::onFormatChanged(const AudioFormat *format) {

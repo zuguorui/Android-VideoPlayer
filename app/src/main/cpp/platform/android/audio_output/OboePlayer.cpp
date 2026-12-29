@@ -157,8 +157,9 @@ private:
     int64_t latencyUS = 0;
 
     bool openStreamLocked() {
-        // 先按源的声道数打开，设备不支持时下混为立体声
-        if (!tryOpenLocked(srcLayout.nb_channels) && !tryOpenLocked(2)) {
+        // 多声道一律下混为立体声。不能按源的声道数打开：即使设备只有两个声道也会成功，
+        // 但系统不知道每个声道的含义，只会播放前两个，中置声道里的人声就丢了
+        if (!tryOpenLocked(min(srcLayout.nb_channels, 2)) && !tryOpenLocked(2)) {
             return false;
         }
         const int channels = audioStream->getChannelCount();

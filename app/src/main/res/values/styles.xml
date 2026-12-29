@@ -44,4 +44,9 @@
         <item name="colorOnPrimary">@color/player_control_on_primary</item>
     </style>
 
+    <!-- 单选列表的圆点默认取应用主题的colorSecondary，在深色对话框上看不清 -->
+    <style name="ThemeOverlay.App.PlayerDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="android:colorControlActivated">@color/player_control_primary</item>
+    </style>
+
 </resources>

@@ -1,6 +1,7 @@
 package com.zu.videoplayer
 
 import android.view.Surface
+import com.zu.videoplayer.bean.AudioTrack
 
 /**
  * Native播放器的封装。每个实例对应一个独立的native播放器，互不影响。
@@ -50,6 +51,21 @@ class VideoPlayer {
         return handle != 0L && nIsPlaying(handle)
     }
 
+    /** 所有音频轨道，[open]成功后有效 */
+    fun getAudioTracks(): List<AudioTrack> {
+        return if (handle != 0L) nGetAudioTracks(handle)?.toList().orEmpty() else emptyList()
+    }
+
+    /** 当前音频轨道的[AudioTrack.streamIndex]，没有音频时为-1 */
+    fun getCurrentAudioTrack(): Int {
+        return if (handle != 0L) nGetCurrentAudioTrack(handle) else -1
+    }
+
+    /** 切换音频轨道，从当前位置继续播放。返回false表示新的轨道无法播放，仍然使用原来的轨道 */
+    fun selectAudioTrack(streamIndex: Int): Boolean {
+        return handle != 0L && nSelectAudioTrack(handle, streamIndex)
+    }
+
     fun release() {
         if (handle != 0L) {
             nDestroy(handle)
@@ -68,6 +84,9 @@ class VideoPlayer {
     private external fun nSeek(handle: Long, positionMS: Long)
     private external fun nGetDuration(handle: Long): Long
     private external fun nIsPlaying(handle: Long): Boolean
+    private external fun nGetAudioTracks(handle: Long): Array<AudioTrack>?
+    private external fun nGetCurrentAudioTrack(handle: Long): Int
+    private external fun nSelectAudioTrack(handle: Long, streamIndex: Int): Boolean
 
     companion object {
         init {

@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <string>
+#include <vector>
 
 #include <android/native_window_jni.h>
 
@@ -121,6 +122,71 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_zu_videoplayer_VideoPlayer_nIsPlaying(JNIEnv *env, jobject instance, jlong handle)
 {
     return fromHandle(handle)->core.isPlaying();
+}
+
+/// 文件里的文本不一定是合法的UTF-8，不能用NewStringUTF，交给Java的String去处理非法字符
+static jstring toJavaString(JNIEnv *env, const std::string &text) {
+    const auto length = static_cast<jsize>(text.size());
+    jbyteArray bytes = env->NewByteArray(length);
+    if (bytes == nullptr) {
+        return nullptr;
+    }
+    env->SetByteArrayRegion(bytes, 0, length, reinterpret_cast<const jbyte *>(text.data()));
+    jclass stringClass = env->FindClass("java/lang/String");
+    jmethodID constructor = env->GetMethodID(stringClass, "<init>", "([BLjava/lang/String;)V");
+    jstring charset = env->NewStringUTF("UTF-8");
+    auto result = static_cast<jstring>(env->NewObject(stringClass, constructor, bytes, charset));
+    env->DeleteLocalRef(charset);
+    env->DeleteLocalRef(stringClass);
+    env->DeleteLocalRef(bytes);
+    return result;
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_com_zu_videoplayer_VideoPlayer_nGetAudioTracks(JNIEnv *env, jobject instance, jlong handle)
+{
+    const std::vector<AudioStreamInfo> streams = fromHandle(handle)->core.getAudioStreamsInfo();
+    jclass trackClass = env->FindClass("com/zu/videoplayer/bean/AudioTrack");
+    if (trackClass == nullptr) {
+        return nullptr;
+    }
+    // 与Kotlin层AudioTrack的构造函数一致
+    jmethodID constructor = env->GetMethodID(
+            trackClass, "<init>", "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;)V");
+    if (constructor == nullptr) {
+        return nullptr;
+    }
+    jobjectArray result = env->NewObjectArray(static_cast<jsize>(streams.size()), trackClass, nullptr);
+    if (result == nullptr) {
+        return nullptr;
+    }
+    for (size_t i = 0; i < streams.size(); i++) {
+        const AudioStreamInfo &info = streams[i];
+        jstring language = toJavaString(env, info.language);
+        jstring title = toJavaString(env, info.title);
+        jstring codecName = toJavaString(env, info.codecName);
+        jstring channelLayout = toJavaString(env, info.channelLayout.description);
+        jobject track = env->NewObject(trackClass, constructor, (jint) info.streamIndex, language, title, codecName,
+                                       (jint) info.channelLayout.nbChannels, channelLayout);
+        env->SetObjectArrayElement(result, static_cast<jsize>(i), track);
+        for (jobject ref : {track, (jobject) language, (jobject) title, (jobject) codecName, (jobject) channelLayout}) {
+            env->DeleteLocalRef(ref);
+        }
+    }
+    return result;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_zu_videoplayer_VideoPlayer_nGetCurrentAudioTrack(JNIEnv *env, jobject instance, jlong handle)
+{
+    return fromHandle(handle)->core.getCurrentAudioStreamIndex();
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_zu_videoplayer_VideoPlayer_nSelectAudioTrack(JNIEnv *env, jobject instance, jlong handle, jint streamIndex)
+{
+    LOGD(TAG, "nSelectAudioTrack, player = %p, index = %d", fromHandle(handle), streamIndex);
+    return fromHandle(handle)->core.selectAudioStream(streamIndex);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
