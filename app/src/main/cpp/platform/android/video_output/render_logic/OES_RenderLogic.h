@@ -15,7 +15,8 @@
  */
 class OES_RenderLogic : public IRenderLogic {
 public:
-    explicit OES_RenderLogic(std::shared_ptr<HWImageReader> reader);
+    /// hlgToPq: 视频是HLG，但窗口是PQ时，需要在着色器里转换
+    OES_RenderLogic(std::shared_ptr<HWImageReader> reader, bool hlgToPq);
     ~OES_RenderLogic() override;
 
     const char *name() override;
@@ -34,6 +35,7 @@ private:
     };
 
     std::shared_ptr<HWImageReader> reader;
+    const bool hlgToPq;
 
     /// 正在显示的图像
     HWImage current;

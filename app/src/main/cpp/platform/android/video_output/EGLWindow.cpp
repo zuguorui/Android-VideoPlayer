@@ -27,6 +27,30 @@ static bool hasExtension(EGLDisplay display, const char *name) {
     return false;
 }
 
+/// 根据视频的传输特性选择窗口的色彩空间，不支持HDR时返回EGL_NONE
+static EGLint chooseColorSpace(EGLDisplay display, AVColorTransferCharacteristic colorTrc) {
+    if (colorTrc == AVCOL_TRC_ARIB_STD_B67 && hasExtension(display, "EGL_EXT_gl_colorspace_bt2020_hlg")) {
+        return EGL_GL_COLORSPACE_BT2020_HLG_EXT;
+    }
+    // Android 14之前没有HLG窗口，用PQ窗口代替
+    if ((colorTrc == AVCOL_TRC_SMPTE2084 || colorTrc == AVCOL_TRC_ARIB_STD_B67) &&
+        hasExtension(display, "EGL_EXT_gl_colorspace_bt2020_pq")) {
+        return EGL_GL_COLORSPACE_BT2020_PQ_EXT;
+    }
+    return EGL_NONE;
+}
+
+static AVColorTransferCharacteristic colorSpaceToTrc(EGLint colorSpace) {
+    switch (colorSpace) {
+        case EGL_GL_COLORSPACE_BT2020_PQ_EXT:
+            return AVCOL_TRC_SMPTE2084;
+        case EGL_GL_COLORSPACE_BT2020_HLG_EXT:
+            return AVCOL_TRC_ARIB_STD_B67;
+        default:
+            return AVCOL_TRC_UNSPECIFIED;
+    }
+}
+
 EGLWindow::~EGLWindow() {
     release();
 }
@@ -42,14 +66,8 @@ bool EGLWindow::create(ANativeWindow *nativeWindow, int bitDepth, AVColorTransfe
     }
 
     if (bitDepth > 8) {
-        EGLint colorSpace = EGL_NONE;
-        if (colorTrc == AVCOL_TRC_SMPTE2084 && hasExtension(display, "EGL_EXT_gl_colorspace_bt2020_pq")) {
-            colorSpace = EGL_GL_COLORSPACE_BT2020_PQ_EXT;
-        } else if (colorTrc == AVCOL_TRC_ARIB_STD_B67 && hasExtension(display, "EGL_EXT_gl_colorspace_bt2020_hlg")) {
-            colorSpace = EGL_GL_COLORSPACE_BT2020_HLG_EXT;
-        }
-        if (createWithConfig(nativeWindow, 10, 2, colorSpace)) {
-            LOGI(TAG, "create 10bit window, colorSpace = 0x%x", colorSpace);
+        if (createWithConfig(nativeWindow, 10, 2, chooseColorSpace(display, colorTrc))) {
+            LOGI(TAG, "create 10bit window, video trc = %d, output trc = %d", colorTrc, outputTrc);
             return true;
         }
         LOGW(TAG, "10bit window is not supported, fallback to 8bit");
@@ -113,11 +131,13 @@ bool EGLWindow::createWithConfig(ANativeWindow *nativeWindow, int colorSize, int
         surface = eglCreateWindowSurface(display, config, nativeWindow, colorSpace != EGL_NONE ? hdrAttrs : nullptr);
         if (surface == EGL_NO_SURFACE && colorSpace != EGL_NONE) {
             LOGW(TAG, "create HDR surface failed, err = 0x%x", eglGetError());
+            colorSpace = EGL_NONE;
             surface = eglCreateWindowSurface(display, config, nativeWindow, nullptr);
         }
     }
 
     if (surface != EGL_NO_SURFACE && eglMakeCurrent(display, surface, surface, context)) {
+        outputTrc = colorSpaceToTrc(colorSpace);
         return true;
     }
 
@@ -134,6 +154,7 @@ bool EGLWindow::createWithConfig(ANativeWindow *nativeWindow, int colorSize, int
 }
 
 void EGLWindow::release() {
+    outputTrc = AVCOL_TRC_UNSPECIFIED;
     if (display == EGL_NO_DISPLAY) {
         return;
     }
@@ -158,6 +179,10 @@ bool EGLWindow::swapBuffer() {
 
 bool EGLWindow::isReady() const {
     return display != EGL_NO_DISPLAY && surface != EGL_NO_SURFACE;
+}
+
+AVColorTransferCharacteristic EGLWindow::getOutputTrc() const {
+    return outputTrc;
 }
 
 bool EGLWindow::getSize(int &width, int &height) const {

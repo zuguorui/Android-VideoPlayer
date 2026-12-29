@@ -36,7 +36,8 @@ namespace {
     }
 }
 
-OES_RenderLogic::OES_RenderLogic(std::shared_ptr<HWImageReader> reader) : reader(std::move(reader)) {
+OES_RenderLogic::OES_RenderLogic(std::shared_ptr<HWImageReader> reader, bool hlgToPq)
+        : reader(std::move(reader)), hlgToPq(hlgToPq) {
     if (!ext().isAvailable()) {
         LOGE(TAG, "EGL image extensions are not available");
         return;
@@ -148,4 +149,5 @@ void OES_RenderLogic::bindTextures() {
     glBindTexture(GL_TEXTURE_EXTERNAL_OES, texture);
     renderProgram.setInt("tex", 0);
     renderProgram.setVec4("crop", crop);
+    renderProgram.setBool("hlg_to_pq", hlgToPq);
 }

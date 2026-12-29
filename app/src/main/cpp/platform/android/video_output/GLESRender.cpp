@@ -72,9 +72,13 @@ bool GLESRender::prepareRenderLogic(const FrameWrapper *frame) {
 
     renderFormat = frame->format();
     switch (renderFormat) {
-        case AV_PIX_FMT_MEDIACODEC:
-            renderLogic = new OES_RenderLogic(imageReader);
+        case AV_PIX_FMT_MEDIACODEC: {
+            const bool hlgToPq = windowColorTrc == AVCOL_TRC_ARIB_STD_B67 &&
+                                 eglWindow.getOutputTrc() == AVCOL_TRC_SMPTE2084;
+            LOGI(TAG, "hlgToPq = %d", hlgToPq);
+            renderLogic = new OES_RenderLogic(imageReader, hlgToPq);
             break;
+        }
         case AV_PIX_FMT_YUV420P:
         case AV_PIX_FMT_YUVJ420P:
             renderLogic = new YUV420P_RenderLogic();
