@@ -15,8 +15,12 @@ class SettingActivity : AppCompatActivity() {
     private var fragments = ArrayList<ISettingFragment>()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         binding = ActivitySettingBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.toolbar.applyWindowInsetsPadding(bottom = false)
+        binding.content.applyWindowInsetsPadding()
+        binding.toolbar.setNavigationOnClickListener { onBackPressedDispatcher.onBackPressed() }
         binding.btnConfirm.setOnClickListener {
             for (fragment in fragments) {
                 fragment.onResult()

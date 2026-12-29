@@ -3,6 +3,7 @@ package com.zu.videoplayer
 import android.Manifest
 import android.content.Intent
 import android.os.Bundle
+import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -29,8 +30,12 @@ class FileListActivity : AppCompatActivity() {
     private var adapter = VideoFileAdapter()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         binding = ActivityFileListBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.toolbar.applyWindowInsetsPadding(bottom = false)
+        binding.rvFiles.applyWindowInsetsPadding()
+        binding.toolbar.setNavigationOnClickListener { onBackPressedDispatcher.onBackPressed() }
 
         binding.rvFiles.layoutManager = LinearLayoutManager(this, RecyclerView.VERTICAL, false)
         binding.rvFiles.adapter = adapter

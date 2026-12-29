@@ -1,6 +1,42 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="colorPrimary">#008577</color>
-    <color name="colorPrimaryDark">#00574B</color>
-    <color name="colorAccent">#D81B60</color>
+    <!-- 以#008577为种子色，用Material库的SchemeTonalSpot算法生成 -->
+    <color name="md_primary">#006B5F</color>
+    <color name="md_on_primary">#FFFFFF</color>
+    <color name="md_primary_container">#9EF2E3</color>
+    <color name="md_on_primary_container">#00201C</color>
+    <color name="md_inverse_primary">#82D5C7</color>
+    <color name="md_secondary">#4A635E</color>
+    <color name="md_on_secondary">#FFFFFF</color>
+    <color name="md_secondary_container">#CCE8E2</color>
+    <color name="md_on_secondary_container">#06201C</color>
+    <color name="md_tertiary">#456179</color>
+    <color name="md_on_tertiary">#FFFFFF</color>
+    <color name="md_tertiary_container">#CBE6FF</color>
+    <color name="md_on_tertiary_container">#001E30</color>
+    <color name="md_error">#BA1A1A</color>
+    <color name="md_on_error">#FFFFFF</color>
+    <color name="md_error_container">#FFDAD6</color>
+    <color name="md_on_error_container">#410002</color>
+    <color name="md_background">#F4FBF8</color>
+    <color name="md_on_background">#171D1B</color>
+    <color name="md_surface">#F4FBF8</color>
+    <color name="md_on_surface">#171D1B</color>
+    <color name="md_surface_variant">#DAE5E1</color>
+    <color name="md_on_surface_variant">#3F4946</color>
+    <color name="md_inverse_surface">#2B3230</color>
+    <color name="md_inverse_on_surface">#ECF2EF</color>
+    <color name="md_outline">#6D7774</color>
+    <color name="md_outline_variant">#BEC9C5</color>
+    <color name="md_surface_bright">#F4FBF8</color>
+    <color name="md_surface_dim">#D5DBD9</color>
+    <color name="md_surface_container">#E9EFEC</color>
+    <color name="md_surface_container_low">#EFF5F2</color>
+    <color name="md_surface_container_lowest">#FFFFFF</color>
+    <color name="md_surface_container_high">#E3EAE7</color>
+    <color name="md_surface_container_highest">#DDE4E1</color>
+
+    <!-- 播放页控制栏固定使用深色配色，不随系统深浅色变化 -->
+    <color name="player_control_primary">#82D5C7</color>
+    <color name="player_control_on_primary">#003731</color>
 </resources>

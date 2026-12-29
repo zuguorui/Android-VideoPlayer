@@ -220,8 +220,12 @@ class RtmpPushActivity : AppCompatActivity() {
     private lateinit var binding: ActivityRtmpPushBinding
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         binding = ActivityRtmpPushBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.toolbar.applyWindowInsetsPadding(bottom = false)
+        binding.content.applyWindowInsetsPadding()
+        binding.toolbar.setNavigationOnClickListener { onBackPressedDispatcher.onBackPressed() }
 
         initCameraLogic()
         initViews()

@@ -1,3 +1,8 @@
 <resources>
     <string name="app_name">Android-VideoPlayer</string>
+    <string name="title_setting">设置</string>
+    <string name="title_file_list">本地视频</string>
+    <string name="title_ffmpeg_mux">FFmpeg mux</string>
+    <string name="title_rtmp_push">RTMP直播推流</string>
+    <string name="navigate_back">返回</string>
 </resources>

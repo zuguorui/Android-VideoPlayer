@@ -16,6 +16,7 @@ import android.provider.MediaStore
 import android.util.Size
 import android.view.Surface
 import android.view.SurfaceHolder
+import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import com.zu.videoplayer.audio.AudioInput
 import com.zu.videoplayer.camera.BaseCameraLogic
@@ -229,8 +230,12 @@ class FFmpegMuxActivity : AppCompatActivity() {
     private lateinit var binding: ActivityFfmpegMuxBinding
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         binding = ActivityFfmpegMuxBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.toolbar.applyWindowInsetsPadding(bottom = false)
+        binding.content.applyWindowInsetsPadding()
+        binding.toolbar.setNavigationOnClickListener { onBackPressedDispatcher.onBackPressed() }
 
         initCameraLogic()
         initViews()

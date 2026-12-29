@@ -31,19 +31,17 @@
             android:exported="false" />
         <activity
             android:name=".SettingActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".FileListActivity"
-            android:exported="false"
-            android:theme="@style/NoActionBar" />
+            android:exported="false" />
         <activity
             android:name=".FFmpegMuxActivity"
-            android:exported="false"
-            android:theme="@style/NoActionBar" />
+            android:exported="false" />
         <activity
             android:name=".PlayActivity"
-            android:screenOrientation="landscape"
-            android:theme="@style/NoActionBar" />
+            android:screenOrientation="landscape" />
         <activity
             android:name=".MainActivity"
             android:exported="true">

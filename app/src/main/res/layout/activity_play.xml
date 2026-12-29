@@ -13,7 +13,8 @@
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:layout_gravity="bottom"
-        android:background="#88444444">
+        android:background="#88444444"
+        android:theme="@style/ThemeOverlay.App.PlayerControl">
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -29,7 +30,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:thumbTint="@color/colorAccent"
+                android:thumbTint="?attr/colorPrimary"
                 android:id="@+id/seek_pos"/>
             <TextView
                 android:layout_width="wrap_content"

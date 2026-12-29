@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.ActivityManager.AppTask
 import android.content.Intent
 import android.content.pm.PackageManager
+import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import android.os.Build
 import android.os.Bundle
@@ -32,8 +33,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.toolbar.applyWindowInsetsPadding(bottom = false)
+        binding.content.applyWindowInsetsPadding()
 
 //        PermissionX.init(this)
 //            .permissions(

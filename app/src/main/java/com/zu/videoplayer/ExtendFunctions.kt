@@ -6,6 +6,10 @@ import android.media.MediaFormat
 import android.util.Range
 import android.util.Rational
 import android.util.Size
+import android.view.View
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import java.lang.StringBuilder
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.math.abs
@@ -168,10 +172,25 @@ fun MediaFormat.getLongSafe(key: String, defaultValue: Long = 0L): Long {
     return getLong(key)
 }
 
-
-
-
-
-
-
-
+/**
+ * 沉浸式下，把系统栏、刘海和键盘占用的空间加到View原有的padding上。左右两边总是处理。
+ * 顶部由AppBarLayout的fitsSystemWindows处理，这里不管。
+ */
+fun View.applyWindowInsetsPadding(bottom: Boolean = true) {
+    val initialLeft = paddingLeft
+    val initialRight = paddingRight
+    val initialBottom = paddingBottom
+    ViewCompat.setOnApplyWindowInsetsListener(this) { view, windowInsets ->
+        val insets = windowInsets.getInsets(
+            WindowInsetsCompat.Type.systemBars()
+                    or WindowInsetsCompat.Type.displayCutout()
+                    or WindowInsetsCompat.Type.ime()
+        )
+        view.updatePadding(
+            left = initialLeft + insets.left,
+            right = initialRight + insets.right,
+            bottom = if (bottom) initialBottom + insets.bottom else initialBottom
+        )
+        windowInsets
+    }
+}
