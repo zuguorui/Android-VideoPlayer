@@ -36,7 +36,8 @@ public:
     PlayerCore(const PlayerCore &) = delete;
     PlayerCore &operator=(const PlayerCore &) = delete;
 
-    /// 平台相关的显示目标，Android为ANativeWindow。下一次open时生效，在那之前必须保持有效
+    /// 平台相关的显示目标，Android为ANativeWindow。可以在播放中更换，为空时继续播放但不显示画面。
+    /// 要显示视频的话，open时不能为空。更换之前必须保持有效，返回后不会再使用旧的
     void setSurface(void *surface);
     void setScreenSize(int width, int height);
     void setVideoScaleType(ScaleType type);

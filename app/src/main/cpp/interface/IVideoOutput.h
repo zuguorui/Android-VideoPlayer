@@ -58,6 +58,8 @@ public:
     /// 重新绘制当前的画面，关闭字幕时使用
     virtual void redraw() = 0;
 
+    /// 更换显示用的Surface，不影响解码。为空表示暂时没有地方显示，例如退到后台。返回后不会再使用旧的Surface
+    virtual void setSurface(void *surface) = 0;
     virtual void setScreenSize(int width, int height) = 0;
     virtual void setScaleType(ScaleType type) = 0;
 };

@@ -39,6 +39,9 @@ PlayerCore::~PlayerCore() {
 void PlayerCore::setSurface(void *newSurface) {
     lock_guard<mutex> lock(controlLock);
     surface = newSurface;
+    if (videoOutput) {
+        videoOutput->setSurface(newSurface);
+    }
 }
 
 void PlayerCore::setScreenSize(int width, int height) {

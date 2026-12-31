@@ -42,11 +42,14 @@ public:
 
     void redraw() override;
 
+    void setSurface(void *surface) override;
+
     void setScreenSize(int width, int height) override;
 
     void setScaleType(ScaleType type) override;
 
 private:
+    /// 没有地方显示时为空，由wakeMutex保护
     ANativeWindow *window = nullptr;
     std::shared_ptr<HWImageReader> imageReader;
     VideoFormat videoFormat;
@@ -54,10 +57,13 @@ private:
 
     std::thread *renderThread = nullptr;
 
-    /// 用来唤醒渲染线程，保护wakeRequested和vsync相关的成员
+    /// 用来唤醒渲染线程，保护window、windowChanged、wakeRequested和vsync相关的成员
     std::mutex wakeMutex;
     std::condition_variable wakeCond;
     bool wakeRequested = false;
+    /// 渲染线程换完窗口后恢复为false，并通过windowCond通知
+    bool windowChanged = false;
+    std::condition_variable windowCond;
     bool vsyncArrived = false;
     int64_t vsyncTimeNS = 0;
     int64_t vsyncPeriodNS = 0;
@@ -81,6 +87,9 @@ private:
     void wakeUp();
 
     void renderLoop();
+
+    /// 在渲染线程里换成新的窗口
+    void applyWindowChange();
 
     void onVsync(int64_t timeNS, int64_t periodNS) override;
 

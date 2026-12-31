@@ -88,7 +88,7 @@ bool EGLWindow::create(ANativeWindow *nativeWindow, int bitDepth, AVColorTransfe
     return false;
 }
 
-bool EGLWindow::chooseConfig(int colorSize, int alphaSize, EGLConfig &config) const {
+bool EGLWindow::chooseConfig(int colorSize, int alphaSize, EGLConfig &result) const {
     const EGLint attrs[] = {
             EGL_RED_SIZE, colorSize,
             EGL_GREEN_SIZE, colorSize,
@@ -112,35 +112,28 @@ bool EGLWindow::chooseConfig(int colorSize, int alphaSize, EGLConfig &config) co
         eglGetConfigAttrib(display, configs[i], EGL_RED_SIZE, &red);
         eglGetConfigAttrib(display, configs[i], EGL_ALPHA_SIZE, &alpha);
         if (red == colorSize && alpha == alphaSize) {
-            config = configs[i];
+            result = configs[i];
             return true;
         }
     }
     return false;
 }
 
-bool EGLWindow::createWithConfig(ANativeWindow *nativeWindow, int colorSize, int alphaSize, EGLint colorSpace) {
-    EGLConfig config;
+bool EGLWindow::createWithConfig(ANativeWindow *nativeWindow, int colorSize, int alphaSize,
+                                 EGLint preferredColorSpace) {
     if (!chooseConfig(colorSize, alphaSize, config)) {
         LOGW(TAG, "no config for %d bit", colorSize);
         return false;
     }
 
-    EGLint format = 0;
-    eglGetConfigAttrib(display, config, EGL_NATIVE_VISUAL_ID, &format);
-    ANativeWindow_setBuffersGeometry(nativeWindow, 0, 0, format);
-
     const EGLint contextAttrs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
     context = eglCreateContext(display, config, EGL_NO_CONTEXT, contextAttrs);
 
-    const EGLint hdrAttrs[] = {EGL_GL_COLORSPACE_KHR, colorSpace, EGL_NONE};
-    if (context != EGL_NO_CONTEXT) {
-        surface = eglCreateWindowSurface(display, config, nativeWindow, colorSpace != EGL_NONE ? hdrAttrs : nullptr);
-        if (surface == EGL_NO_SURFACE && colorSpace != EGL_NONE) {
-            LOGW(TAG, "create HDR surface failed, err = 0x%x", eglGetError());
-            colorSpace = EGL_NONE;
-            surface = eglCreateWindowSurface(display, config, nativeWindow, nullptr);
-        }
+    colorSpace = preferredColorSpace;
+    if (context != EGL_NO_CONTEXT && !createSurface(nativeWindow) && colorSpace != EGL_NONE) {
+        LOGW(TAG, "create HDR surface failed, err = 0x%x", eglGetError());
+        colorSpace = EGL_NONE;
+        createSurface(nativeWindow);
     }
 
     if (surface != EGL_NO_SURFACE && eglMakeCurrent(display, surface, surface, context)) {
@@ -149,15 +142,50 @@ bool EGLWindow::createWithConfig(ANativeWindow *nativeWindow, int colorSize, int
     }
 
     LOGE(TAG, "create EGL window failed, err = 0x%x", eglGetError());
-    if (surface != EGL_NO_SURFACE) {
-        eglDestroySurface(display, surface);
-        surface = EGL_NO_SURFACE;
-    }
+    destroySurface();
     if (context != EGL_NO_CONTEXT) {
         eglDestroyContext(display, context);
         context = EGL_NO_CONTEXT;
     }
     return false;
+}
+
+bool EGLWindow::createSurface(ANativeWindow *nativeWindow) {
+    EGLint format = 0;
+    eglGetConfigAttrib(display, config, EGL_NATIVE_VISUAL_ID, &format);
+    ANativeWindow_setBuffersGeometry(nativeWindow, 0, 0, format);
+
+    const EGLint attrs[] = {EGL_GL_COLORSPACE_KHR, colorSpace, EGL_NONE};
+    surface = eglCreateWindowSurface(display, config, nativeWindow, colorSpace != EGL_NONE ? attrs : nullptr);
+    return surface != EGL_NO_SURFACE;
+}
+
+void EGLWindow::destroySurface() {
+    if (surface != EGL_NO_SURFACE) {
+        eglDestroySurface(display, surface);
+        surface = EGL_NO_SURFACE;
+    }
+}
+
+bool EGLWindow::setWindow(ANativeWindow *nativeWindow) {
+    if (!hasContext()) {
+        return false;
+    }
+    // 要先解除绑定才能真正销毁旧的surface。EGLContext必须留在当前线程，释放硬解图像时会用到。
+    // 依赖EGL_KHR_surfaceless_context，不支持时会失败
+    if (!eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context)) {
+        LOGW(TAG, "surfaceless context is not supported, err = 0x%x", eglGetError());
+        return false;
+    }
+    destroySurface();
+    if (!nativeWindow) {
+        return true;
+    }
+    if (!createSurface(nativeWindow) || !eglMakeCurrent(display, surface, surface, context)) {
+        LOGE(TAG, "change window failed, err = 0x%x", eglGetError());
+        return false;
+    }
+    return true;
 }
 
 void EGLWindow::release() {
@@ -167,10 +195,7 @@ void EGLWindow::release() {
     }
     // 要先解除绑定，否则销毁会被推迟，Surface一直被占用
     eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-    if (surface != EGL_NO_SURFACE) {
-        eglDestroySurface(display, surface);
-        surface = EGL_NO_SURFACE;
-    }
+    destroySurface();
     if (context != EGL_NO_CONTEXT) {
         eglDestroyContext(display, context);
         context = EGL_NO_CONTEXT;
@@ -193,6 +218,10 @@ bool EGLWindow::swapBuffer(int64_t presentTimeNS) {
 
 bool EGLWindow::isReady() const {
     return display != EGL_NO_DISPLAY && surface != EGL_NO_SURFACE;
+}
+
+bool EGLWindow::hasContext() const {
+    return display != EGL_NO_DISPLAY && context != EGL_NO_CONTEXT;
 }
 
 AVColorTransferCharacteristic EGLWindow::getOutputTrc() const {

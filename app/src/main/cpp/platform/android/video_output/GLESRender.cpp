@@ -38,6 +38,22 @@ void GLESRender::config(ANativeWindow *newWindow, const VideoFormat &format, std
     imageReader = std::move(reader);
 }
 
+void GLESRender::setWindow(ANativeWindow *newWindow) {
+    window = newWindow;
+    if (!eglWindow.hasContext()) {
+        // 还没有显示过画面，等第一帧到来时创建
+        return;
+    }
+    if (!eglWindow.setWindow(window)) {
+        // 整个重建，下一帧到来时恢复显示
+        releaseRenderLogic();
+        eglWindow.release();
+        return;
+    }
+    LOGI(TAG, "window changed, window = %p", window);
+    redraw();
+}
+
 void GLESRender::setScreenSize(int width, int height) {
     screenWidth = width;
     screenHeight = height;
@@ -61,8 +77,11 @@ bool GLESRender::prepareWindow(const FrameWrapper *frame) {
     const AVColorTransferCharacteristic colorTrc =
             avFrame->color_trc != AVCOL_TRC_UNSPECIFIED ? avFrame->color_trc : videoFormat.colorTrc;
 
-    if (eglWindow.isReady() && bitDepth == windowBitDepth && colorTrc == windowColorTrc) {
+    if (eglWindow.hasContext() && bitDepth == windowBitDepth && colorTrc == windowColorTrc) {
         return true;
+    }
+    if (!window) {
+        return false;
     }
     releaseRenderLogic();
     windowBitDepth = bitDepth;
@@ -186,6 +205,9 @@ void GLESRender::drawSubtitle() {
 }
 
 bool GLESRender::drawAndSwap(int64_t presentTimeNS) {
+    if (!window) {
+        return true;
+    }
     int width = 0, height = 0;
     getOutputSize(width, height);
     renderLogic->setScreenSize(width, height);

@@ -31,6 +31,9 @@ public:
     /// imageReader: 硬解时提供图像，软解时为空
     void config(ANativeWindow *window, const VideoFormat &format, std::shared_ptr<HWImageReader> imageReader);
 
+    /// 更换窗口并重绘当前的画面。为空时只更新画面内容，不显示
+    void setWindow(ANativeWindow *window);
+
     void setScreenSize(int width, int height);
 
     void setScaleType(ScaleType type);
@@ -52,6 +55,7 @@ public:
     static bool isFormatSupported(AVPixelFormat format);
 
 private:
+    /// 没有地方显示时为空
     ANativeWindow *window = nullptr;
     VideoFormat videoFormat;
     std::shared_ptr<HWImageReader> imageReader;

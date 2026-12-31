@@ -34,7 +34,9 @@ OpenGLESPlayer2::OpenGLESPlayer2(ANativeWindow *window) : window(window) {
 
 OpenGLESPlayer2::~OpenGLESPlayer2() {
     close();
-    ANativeWindow_release(window);
+    if (window) {
+        ANativeWindow_release(window);
+    }
 }
 
 AVBufferRef *OpenGLESPlayer2::prepareHWDevice(const AVCodecParameters *params) {
@@ -114,6 +116,28 @@ void OpenGLESPlayer2::redraw() {
     wakeUp();
 }
 
+void OpenGLESPlayer2::setSurface(void *surface) {
+    auto *newWindow = static_cast<ANativeWindow *>(surface);
+    if (newWindow) {
+        ANativeWindow_acquire(newWindow);
+    }
+    ANativeWindow *oldWindow;
+    {
+        unique_lock<mutex> lock(wakeMutex);
+        oldWindow = window;
+        window = newWindow;
+        if (renderThread) {
+            // EGL只能在渲染线程操作，等它换完，之后才能释放旧的窗口
+            windowChanged = true;
+            wakeCond.notify_one();
+            windowCond.wait(lock, [this] { return !windowChanged; });
+        }
+    }
+    if (oldWindow) {
+        ANativeWindow_release(oldWindow);
+    }
+}
+
 void OpenGLESPlayer2::setScreenSize(int width, int height) {
     screenWidth = width;
     screenHeight = height;
@@ -125,10 +149,33 @@ void OpenGLESPlayer2::setScaleType(ScaleType type) {
     redraw();
 }
 
+void OpenGLESPlayer2::applyWindowChange() {
+    ANativeWindow *newWindow;
+    {
+        lock_guard<mutex> lock(wakeMutex);
+        if (!windowChanged) {
+            return;
+        }
+        newWindow = window;
+    }
+    {
+        lock_guard<mutex> lock(renderMutex);
+        render->setWindow(newWindow);
+    }
+    {
+        lock_guard<mutex> lock(wakeMutex);
+        windowChanged = false;
+    }
+    windowCond.notify_one();
+}
+
 void OpenGLESPlayer2::renderLoop() {
     LOGD(TAG, "render loop start");
     GLESRender glesRender;
-    glesRender.config(window, videoFormat, imageReader);
+    {
+        lock_guard<mutex> lock(wakeMutex);
+        glesRender.config(window, videoFormat, imageReader);
+    }
     glesRender.setSubtitleProvider([this](int64_t ptsUS, int width, int height) {
         return callback.requireSubtitle(callback.userData, ptsUS, width, height);
     });
@@ -137,6 +184,7 @@ void OpenGLESPlayer2::renderLoop() {
     lastFrameTimeNS = 0;
 
     while (!exitFlag) {
+        applyWindowChange();
         if (needRedraw.exchange(false)) {
             lock_guard<mutex> lock(renderMutex);
             render->setScreenSize(screenWidth, screenHeight);
@@ -148,7 +196,7 @@ void OpenGLESPlayer2::renderLoop() {
         int64_t timeNS = 0, presentTimeNS = 0;
         {
             unique_lock<mutex> lock(wakeMutex);
-            auto awake = [this] { return wakeRequested || vsyncArrived; };
+            auto awake = [this] { return wakeRequested || vsyncArrived || windowChanged; };
             bool timeout = false;
             if (running) {
                 timeout = !wakeCond.wait_for(lock, VSYNC_TIMEOUT, awake);
@@ -199,7 +247,7 @@ void OpenGLESPlayer2::renderFrame(int64_t timeNS, int64_t presentTimeNS) {
     if (render->refresh(frame, presentTimeNS)) {
         failedCount = 0;
     } else if (failedCount++ % 60 == 0) {
-        // Surface销毁后（例如退到后台）每一帧都会失败，避免刷屏
+        // 可能每一帧都失败，避免刷屏
         LOGW(TAG, "render frame failed, count = %d", failedCount);
     }
     // 即使渲染失败也要更新时钟，保证播放可以继续

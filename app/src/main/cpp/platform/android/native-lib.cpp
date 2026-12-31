@@ -59,9 +59,9 @@ Java_com_zu_videoplayer_VideoPlayer_nSetSurface(JNIEnv *env, jobject instance, j
 {
     NativePlayer *player = fromHandle(handle);
     ANativeWindow *oldWindow = player->window;
-    player->window = ANativeWindow_fromSurface(env, surface);
+    player->window = surface != nullptr ? ANativeWindow_fromSurface(env, surface) : nullptr;
+    // 返回后不会再使用旧的window
     player->core.setSurface(player->window);
-    // 正在使用旧window的视频输出有自己的引用，这里可以直接释放
     if (oldWindow != nullptr) {
         ANativeWindow_release(oldWindow);
     }

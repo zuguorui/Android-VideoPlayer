@@ -4,7 +4,7 @@ import android.content.Intent
 import androidx.appcompat.app.AppCompatActivity
 import android.os.Bundle
 import android.os.Handler
-import android.os.Message
+import android.os.Looper
 import android.view.*
 import android.widget.SeekBar
 import android.widget.Toast
@@ -12,15 +12,22 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.zu.videoplayer.bean.AudioTrack
 import com.zu.videoplayer.bean.SubtitleTrack
 import com.zu.videoplayer.databinding.ActivityPlayBinding
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.util.Locale
 import kotlin.math.round
@@ -48,101 +55,33 @@ class PlayActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityPlayBinding
 
-    private lateinit var player: VideoPlayer
+    private val viewModel: PlayerViewModel by viewModels()
 
-    private var surfaceViewCallback: SurfaceHolder.Callback = object : SurfaceHolder.Callback {
+    private val surfaceViewCallback: SurfaceHolder.Callback = object : SurfaceHolder.Callback {
         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-            player.setSize(width, height)
+            viewModel.setSurfaceSize(width, height)
         }
 
         override fun surfaceDestroyed(holder: SurfaceHolder) {
+            viewModel.detachSurface(holder.surface)
         }
 
         override fun surfaceCreated(holder: SurfaceHolder) {
-            player.setSurface(holder.surface)
-            player.open(filePath!!)
-            runOnUiThread {
-                var duration = player.getDuration()
-                binding.seekPos.max = (duration / 1000).toInt()
-                binding.tvDuration.text = formatDuration(duration)
-                binding.btnAudioTrack.isVisible = player.getAudioTracks().size > 1
-                binding.btnSubtitleTrack.isVisible = player.getSubtitleTracks().isNotEmpty()
-            }
+            viewModel.attachSurface(holder.surface)
         }
     }
 
-    private var handler: Handler = Handler {
-        when (it.what) {
-            PROGRESS_UPDATE -> {
-                if (isSeeking) {
-                    return@Handler true
-                }
-                val ms: Long = it.obj as Long
-                val s: Int = round(ms.toFloat() / 1000).toInt()
-                binding.seekPos.progress = s
-                binding.tvPos.text = formatDuration(ms)
-            }
-
-            PLAY_STATE_UPDATE -> {
-                when (it.arg1) {
-                    PLAY_STATE_START -> {
-                        Timber.d("PLAY_STATE_START")
-                        binding.btnPlay.text = "暂停"
-                        isPlaying = true
-                    }
-
-                    PLAY_STATE_PAUSE -> {
-                        Timber.d("PLAY_STATE_PAUSE")
-                        binding.btnPlay.text = "播放"
-                        isPlaying = false
-                    }
-
-                    PLAY_STATE_COMPLETE -> {
-                        Timber.d("PLAY_STATE_COMPLETE")
-                        binding.btnPlay.text = "播放"
-                        isPlaying = false
-                        player.seek(0)
-                    }
-
-                    PLAY_STATE_SEEK_START -> {
-                        Timber.d("PLAY_STATE_SEEK_START")
-                    }
-
-                    PLAY_STATE_SEEK_COMPLETE -> {
-                        Timber.d("PLAY_STATE_SEEK_COMPLETE")
-                        isSeeking = false
-                    }
-                }
-            }
-
-        }
-        return@Handler true
-    }
-
-    private val playListener = object : PlayListener {
-        override fun onProgressChanged(positionMS: Long) {
-            handler.sendMessage(Message().apply {
-                what = PROGRESS_UPDATE
-                obj = positionMS
-            })
-        }
-
-        override fun onPlayStateChanged(playState: Int) {
-            handler.sendMessage(Message().apply {
-                what = PLAY_STATE_UPDATE
-                arg1 = playState
-            })
-        }
-    }
-
-
-    private var filePath: String? = null
-
-    private var isPlaying = false
-
-    private var isSeeking = false
+    private val handler = Handler(Looper.getMainLooper())
 
     private var trackDialog: AlertDialog? = null
+
+    /** 手指正在拖动进度条，此时滑块不跟随播放进度 */
+    private var isTracking = false
+
+    /** 控制栏的目标状态。淡出过程中控制栏仍是visible，不能用isVisible判断 */
+    private var controlsVisible = true
+
+    private val hideControlsRunnable = Runnable { hideControls() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -160,14 +99,11 @@ class PlayActivity : AppCompatActivity() {
 
 
 
-        filePath = intent.getStringExtra("url")
-
-        player = VideoPlayer()
-        binding.btnPlay.text = "播放"
         addSurfaceView()
 
         initViews()
 
+        observeViewModel()
     }
 
     /** 控制system bars隐藏及外观 */
@@ -182,17 +118,43 @@ class PlayActivity : AppCompatActivity() {
         }
     }
 
+    private fun observeViewModel() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch { viewModel.state.collect { render(it) } }
+                launch {
+                    viewModel.positionMs.collect {
+                        if (!isTracking) {
+                            binding.seekPos.progress = round(it.toFloat() / 1000).toInt()
+                            binding.tvPos.text = formatDuration(it)
+                        }
+                    }
+                }
+                launch {
+                    viewModel.state.map { it.isPlaying }.distinctUntilChanged().collect { isPlaying ->
+                        // 暂停和播放完成时把控制栏显示出来
+                        if (isPlaying) scheduleHideControls() else showControls()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun render(state: PlayerUiState) {
+        binding.btnPlay.text = if (state.isPlaying) "暂停" else "播放"
+        binding.seekPos.max = (state.durationMs / 1000).toInt()
+        binding.tvDuration.text = formatDuration(state.durationMs)
+        binding.btnAudioTrack.isVisible = state.audioTracks.size > 1
+        binding.btnSubtitleTrack.isVisible = state.subtitleTracks.isNotEmpty()
+    }
+
     private fun initViews() {
+        initControlsToggle()
+
         binding.btnAudioTrack.setOnClickListener { showAudioTrackDialog() }
         binding.btnSubtitleTrack.setOnClickListener { showSubtitleTrackDialog() }
 
-        binding.btnPlay.setOnClickListener {
-            if (isPlaying) {
-                player.pause()
-            } else {
-                player.start()
-            }
-        }
+        binding.btnPlay.setOnClickListener { viewModel.togglePlay() }
 
         binding.seekPos.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -200,35 +162,93 @@ class PlayActivity : AppCompatActivity() {
             }
 
             override fun onStartTrackingTouch(seekBar: SeekBar?) {
-                isSeeking = true
+                isTracking = true
+                cancelHideControls()
             }
 
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
                 //seekBar max is second, need translate to ms.
-                var progress = seekBar!!.progress
-                player.seek((progress * 1000).toLong())
+                val progress = seekBar!!.progress
+                isTracking = false
+                viewModel.seekTo(progress * 1000L)
+                scheduleHideControls()
             }
         })
     }
 
+    /** 点击画面时切换控制栏 */
+    private fun initControlsToggle() {
+        // 只用OnClickListener的话，从屏幕边缘滑出system bars也会被当成点击，所以由GestureDetector识别单击
+        val gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+
+            override fun onSingleTapUp(e: MotionEvent): Boolean = binding.rootLayout.performClick()
+        })
+        binding.rootLayout.setOnTouchListener { _, event ->
+            gestureDetector.onTouchEvent(event)
+            true
+        }
+        binding.rootLayout.setOnClickListener {
+            if (controlsVisible) hideControls() else showControls()
+        }
+    }
+
+    private fun showControls() {
+        controlsVisible = true
+        binding.controlBar.animate().cancel()
+        binding.controlBar.isVisible = true
+        binding.controlBar.animate().alpha(1f).setDuration(CONTROLS_FADE_MS)
+        scheduleHideControls()
+    }
+
+    private fun hideControls() {
+        cancelHideControls()
+        controlsVisible = false
+        binding.controlBar.animate().cancel()
+        binding.controlBar.animate().alpha(0f).setDuration(CONTROLS_FADE_MS)
+            // 只有透明度为0的话，按钮还能点到
+            .withEndAction { binding.controlBar.isVisible = false }
+    }
+
+    /** 重新开始计时。没在播放、正在拖动进度条或者打开了对话框时不自动隐藏 */
+    private fun scheduleHideControls() {
+        cancelHideControls()
+        if (controlsVisible && viewModel.state.value.isPlaying && !isTracking && trackDialog?.isShowing != true) {
+            handler.postDelayed(hideControlsRunnable, CONTROLS_HIDE_DELAY_MS)
+        }
+    }
+
+    private fun cancelHideControls() {
+        handler.removeCallbacks(hideControlsRunnable)
+    }
+
+    /** 每次按下都会调用，包括控制栏里的按钮 */
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        scheduleHideControls()
+    }
+
     override fun onResume() {
         super.onResume()
-        player.setListener(playListener)
+        showControls()
     }
 
     override fun onPause() {
         super.onPause()
-        player.setListener(null)
+        cancelHideControls()
         if (isFinishing) {
             // onDestroy可能要过一会才执行，先停下来，避免和新打开的页面同时出声
-            player.pause()
+            viewModel.pause()
         }
     }
 
     override fun onDestroy() {
         Timber.d("onDestroy")
-        trackDialog?.dismiss()
-        player.release()
+        trackDialog?.apply {
+            setOnDismissListener(null)
+            dismiss()
+        }
+        cancelHideControls()
         super.onDestroy()
     }
 
@@ -244,23 +264,25 @@ class PlayActivity : AppCompatActivity() {
 
 
     private fun showAudioTrackDialog() {
-        val tracks = player.getAudioTracks()
+        val state = viewModel.state.value
+        val tracks = state.audioTracks
         val labels = tracks.mapIndexed { i, track -> audioTrackLabel(i, track) }
-        val current = tracks.indexOfFirst { it.streamIndex == player.getCurrentAudioTrack() }
+        val current = tracks.indexOfFirst { it.streamIndex == state.currentAudioTrack }
         showTrackDialog(R.string.audio_track, labels, current) { which ->
-            if (!player.selectAudioTrack(tracks[which].streamIndex)) {
+            if (!viewModel.selectAudioTrack(tracks[which].streamIndex)) {
                 Toast.makeText(this, R.string.audio_track_not_supported, Toast.LENGTH_SHORT).show()
             }
         }
     }
 
     private fun showSubtitleTrackDialog() {
-        val tracks = player.getSubtitleTracks()
+        val state = viewModel.state.value
+        val tracks = state.subtitleTracks
         // 第一项是关闭
         val labels = listOf(getString(R.string.subtitle_off)) + tracks.mapIndexed { i, track -> subtitleTrackLabel(i, track) }
-        val current = tracks.indexOfFirst { it.streamIndex == player.getCurrentSubtitleTrack() } + 1
+        val current = tracks.indexOfFirst { it.streamIndex == state.currentSubtitleTrack } + 1
         showTrackDialog(R.string.subtitle_track, labels, current) { which ->
-            if (!player.selectSubtitleTrack(if (which == 0) -1 else tracks[which - 1].streamIndex)) {
+            if (!viewModel.selectSubtitleTrack(if (which == 0) -1 else tracks[which - 1].streamIndex)) {
                 Toast.makeText(this, R.string.subtitle_track_not_supported, Toast.LENGTH_SHORT).show()
             }
         }
@@ -280,8 +302,10 @@ class PlayActivity : AppCompatActivity() {
             .create()
         // 对话框是单独的窗口，不隐藏的话弹出时system bars会跟着出现
         dialog.window?.let { hideSystemBars(it) }
+        dialog.setOnDismissListener { scheduleHideControls() }
         dialog.show()
         trackDialog = dialog
+        cancelHideControls()
     }
 
     private fun subtitleTrackLabel(index: Int, track: SubtitleTrack): String {
@@ -320,7 +344,7 @@ class PlayActivity : AppCompatActivity() {
     companion object {
         private val TAG = "PlayActivity"
         private val CHANNEL_LAYOUT_NUMBER = Regex("""^\d+(\.\d+)+""")
-        const val PROGRESS_UPDATE: Int = 1
-        const val PLAY_STATE_UPDATE: Int = 2
+        private const val CONTROLS_HIDE_DELAY_MS = 3000L
+        private const val CONTROLS_FADE_MS = 200L
     }
 }

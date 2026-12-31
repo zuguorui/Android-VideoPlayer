@@ -8,9 +8,12 @@
     tools:context="com.zu.videoplayer.PlayActivity"
     android:id="@+id/root_layout"
     >
+    <!-- clickable用来拦住空白处的点击，不让它传到画面上 -->
     <LinearLayout
+        android:id="@+id/control_bar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:clickable="true"
         android:orientation="vertical"
         android:layout_gravity="bottom"
         android:background="#88444444"

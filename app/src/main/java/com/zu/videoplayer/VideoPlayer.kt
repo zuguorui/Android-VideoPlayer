@@ -14,8 +14,12 @@ class VideoPlayer {
     /** native播放器的句柄，0表示已经释放 */
     private var handle: Long = nCreate(App.context.cacheDir.path)
 
-    /** 下一次[open]时生效 */
-    fun setSurface(surface: Surface) {
+    /**
+     * 可以在播放中更换。为null时继续播放，但不显示画面。返回后不会再使用旧的Surface。
+     *
+     * 第一次要在[open]之前设置，否则不会播放视频轨道。
+     */
+    fun setSurface(surface: Surface?) {
         if (handle != 0L) nSetSurface(handle, surface)
     }
 
@@ -91,7 +95,7 @@ class VideoPlayer {
 
     private external fun nCreate(cacheDir: String): Long
     private external fun nDestroy(handle: Long)
-    private external fun nSetSurface(handle: Long, surface: Surface)
+    private external fun nSetSurface(handle: Long, surface: Surface?)
     private external fun nSetSize(handle: Long, width: Int, height: Int)
     private external fun nSetListener(handle: Long, listener: PlayListener?)
     private external fun nOpen(handle: Long, path: String): Boolean

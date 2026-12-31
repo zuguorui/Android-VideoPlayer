@@ -44,7 +44,7 @@ Native代码（`app/src/main/cpp`）：
 ## 播放
 
 ```
-PlayActivity → VideoPlayer（Kotlin）→ native-lib.cpp（JNI）→ PlayerCore
+PlayActivity → PlayerViewModel → VideoPlayer（Kotlin）→ native-lib.cpp（JNI）→ PlayerCore
 
 PlayerCore ──┬─ FFmpegDecoder            读流、解码、帧队列，不含平台代码
              │    └─ FFmpegCodec         单个编解码器的封装
@@ -61,6 +61,7 @@ PlayerCore ──┬─ FFmpegDecoder            读流、解码、帧队列，�
 - FFmpegDecoder: 解码类，管理文件各轨道切换等。读流、音频解码、视频解码、seek各有一个线程。
 - SyncEngine: 有音频时以音频为主时钟，没有音频时以视频为时钟。负责等待、丢帧，以及判断播放完成（两路都结束才算完成）。
 - SubtitleRenderer: 在单独的线程里生成字幕画面，由视频输出叠加。
+- PlayerViewModel: 持有VideoPlayer和播放状态，生命周期比页面长。PlayActivity只观察状态、转发操作、提供Surface。
 - VideoPlayer（Kotlin）: 每个实例对应一个独立的PlayerCore，JNI（`platform/android/native-lib.cpp`）通过句柄区分，没有全局状态，所以多个页面可以同时存在。
 - OutputFactory: 创建当前平台的音视频输出，上层只接触接口。
 
