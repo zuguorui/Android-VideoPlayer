@@ -11,8 +11,9 @@
 
 using namespace std;
 
-/// 视频落后时钟超过这个值，并且后面还有帧时，丢弃
-static constexpr int64_t SYNC_LATE_US = 80 * 1000;
+/// 视频落后时钟超过这个值，并且后面还有帧时，丢弃。
+/// 帧率高于屏幕刷新率的视频会一直保持这么多的落后，所以不能太大；但要大于一个刷新周期，留出抖动的余量
+static constexpr int64_t SYNC_LATE_US = 50 * 1000;
 /// 视频解码落后音频超过这个值时，暂停音频等待视频
 static constexpr int64_t SYNC_WAIT_VIDEO_US = 150 * 1000;
 /// 时间戳变化超过这个值，认为是跳变
