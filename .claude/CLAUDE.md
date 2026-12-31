@@ -2,9 +2,9 @@
 
 下面两份文档每次会话自动加载：工程总览和每个文件的用途。
 
-@app/src/main/cpp/doc/overview.md
+@../app/src/main/cpp/doc/overview.md
 
-@app/src/main/cpp/doc/代码地图.md
+@../app/src/main/cpp/doc/代码地图.md
 
 # 阅读代码
 
