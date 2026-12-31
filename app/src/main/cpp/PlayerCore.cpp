@@ -58,6 +58,11 @@ void PlayerCore::setVideoScaleType(ScaleType type) {
     }
 }
 
+void PlayerCore::setSubtitleFontConfig(const string &path) {
+    lock_guard<mutex> lock(controlLock);
+    subtitleRenderer.setFontConfig(path);
+}
+
 void PlayerCore::setPlayCallback(IPlayCallback *callback) {
     lock_guard<recursive_mutex> lock(callbackMutex);
     playCallback = callback;
@@ -83,6 +88,7 @@ bool PlayerCore::open(const FileDesc &fileDesc) {
         return false;
     }
 
+    startSubtitleRenderer();
     opened = true;
     notify([](IPlayCallback *cb) { cb->onOpenSucceed(); });
     return true;
@@ -102,6 +108,8 @@ void PlayerCore::closeLocked() {
     decoder->stop();
     closeAudioOutput();
     closeVideoOutput();
+    // 内嵌字体的数据属于解码器，也要在它关闭之前停掉
+    subtitleRenderer.stop();
     sync.reset();
     sync.setRunning(false);
     decoder->close();
@@ -146,6 +154,19 @@ void PlayerCore::dropTracksWithoutOutput() {
         hasVideo = false;
         decoder->selectVideoStream(-1);
     }
+}
+
+void PlayerCore::startSubtitleRenderer() {
+    SubtitleConfig config;
+    if (!hasVideo || !decoder->getSubtitleConfig(config)) {
+        return;
+    }
+    SubtitleRenderer::Callback callback;
+    callback.userData = decoder;
+    callback.requireSubtitle = [](void *userData) {
+        return static_cast<FFmpegDecoder *>(userData)->requireSubtitle();
+    };
+    subtitleRenderer.start(config, callback);
 }
 
 // endregion
@@ -235,6 +256,16 @@ vector<VideoStreamInfo> PlayerCore::getVideoStreamsInfo() {
     return decoder->getVideoStreamsInfo();
 }
 
+vector<SubtitleStreamInfo> PlayerCore::getSubtitleStreamsInfo() {
+    lock_guard<mutex> lock(controlLock);
+    return decoder->getSubtitleStreamsInfo();
+}
+
+int PlayerCore::getCurrentSubtitleStreamIndex() {
+    lock_guard<mutex> lock(controlLock);
+    return decoder->getCurrentSubtitleStreamIndex();
+}
+
 int PlayerCore::getCurrentVideoStreamIndex() {
     lock_guard<mutex> lock(controlLock);
     return decoder->getCurrentVideoStreamIndex();
@@ -306,6 +337,37 @@ bool PlayerCore::selectVideoStream(int streamIndex) {
     return success;
 }
 
+bool PlayerCore::selectSubtitleStream(int streamIndex) {
+    lock_guard<mutex> lock(controlLock);
+    if (!opened) {
+        return false;
+    }
+    const int previous = decoder->getCurrentSubtitleStreamIndex();
+    if (streamIndex == previous) {
+        return true;
+    }
+    decoder->waitSeekFinished();
+    const int64_t position = getPositionUS();
+    subtitleRenderer.stop();
+    const bool success = decoder->selectSubtitleStream(streamIndex);
+    if (!success) {
+        LOGE(TAG, "select subtitle stream %d failed, restore %d", streamIndex, previous);
+        decoder->selectSubtitleStream(previous);
+    }
+    LOGI(TAG, "current subtitle stream = %d", decoder->getCurrentSubtitleStreamIndex());
+    if (decoder->getCurrentSubtitleStreamIndex() >= 0) {
+        startSubtitleRenderer();
+        refreshAfterSelect(position);
+    } else if (videoOutput) {
+        // 关闭字幕不需要重新读取数据，只要把画面上的字幕去掉
+        videoOutput->redraw();
+    }
+    if (success) {
+        notify([=](IPlayCallback *cb) { cb->onStreamChanged(streamIndex); });
+    }
+    return success;
+}
+
 void PlayerCore::refreshAfterSelect(int64_t position) {
     lastSeekUS = position;
     dropTracksWithoutOutput();
@@ -358,6 +420,8 @@ void PlayerCore::onFormatChanged(const VideoFormat *format) {
     if (!videoOutput) {
         return;
     }
+    const bool swapped = format->rotate % 180 != 0;
+    subtitleRenderer.setVideoSize(swapped ? format->height : format->width, swapped ? format->width : format->height);
     videoOutput->setScaleType(videoScaleType);
     videoOutput->setScreenSize(screenWidth, screenHeight);
 
@@ -365,6 +429,7 @@ void PlayerCore::onFormatChanged(const VideoFormat *format) {
     callback.userData = &sync;
     callback.requireVideo = SyncEngine::requireVideo;
     callback.updatePtsUS = SyncEngine::updateVideoPts;
+    callback.requireSubtitle = SyncEngine::requireSubtitle;
     hasVideo = true;
     if (!videoOutput->open(*format, callback)) {
         LOGE(TAG, "open video output failed");
@@ -397,6 +462,7 @@ void PlayerCore::onSeekStateChanged(bool isSeeking) {
         if (videoOutput) {
             videoOutput->flush();
         }
+        subtitleRenderer.flush(decoder->getSubtitleSerial());
         sync.reset();
         completed = false;
         lastProgressMS = -1;

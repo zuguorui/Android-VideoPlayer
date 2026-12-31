@@ -8,6 +8,10 @@
     <string name="audio_track">音轨</string>
     <string name="audio_track_number">音轨 %1$d</string>
     <string name="audio_track_not_supported">无法播放该音轨</string>
+    <string name="subtitle_track">字幕</string>
+    <string name="subtitle_off">关闭</string>
+    <string name="subtitle_track_number">字幕 %1$d</string>
+    <string name="subtitle_track_not_supported">无法显示该字幕</string>
     <string name="audio_channel_mono">单声道</string>
     <string name="audio_channel_stereo">立体声</string>
     <string name="audio_channel_count">%1$d 声道</string>

@@ -8,6 +8,7 @@
 
 #include "PlayerCore.h"
 #include "platform/Log.h"
+#include "platform/android/subtitle/FontConfig.h"
 
 using namespace std;
 
@@ -35,9 +36,13 @@ static NativePlayer *fromHandle(jlong handle) {
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_com_zu_videoplayer_VideoPlayer_nCreate(JNIEnv *env, jobject instance)
+Java_com_zu_videoplayer_VideoPlayer_nCreate(JNIEnv *env, jobject instance, jstring cacheDir)
 {
     auto *player = new NativePlayer();
+    if (const char *dirChars = env->GetStringUTFChars(cacheDir, nullptr)) {
+        player->core.setSubtitleFontConfig(prepareFontConfig(dirChars));
+        env->ReleaseStringUTFChars(cacheDir, dirChars);
+    }
     LOGD(TAG, "nCreate, player = %p", player);
     return reinterpret_cast<jlong>(player);
 }
@@ -187,6 +192,51 @@ Java_com_zu_videoplayer_VideoPlayer_nSelectAudioTrack(JNIEnv *env, jobject insta
 {
     LOGD(TAG, "nSelectAudioTrack, player = %p, index = %d", fromHandle(handle), streamIndex);
     return fromHandle(handle)->core.selectAudioStream(streamIndex);
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_com_zu_videoplayer_VideoPlayer_nGetSubtitleTracks(JNIEnv *env, jobject instance, jlong handle)
+{
+    const std::vector<SubtitleStreamInfo> streams = fromHandle(handle)->core.getSubtitleStreamsInfo();
+    jclass trackClass = env->FindClass("com/zu/videoplayer/bean/SubtitleTrack");
+    if (trackClass == nullptr) {
+        return nullptr;
+    }
+    // 与Kotlin层SubtitleTrack的构造函数一致
+    jmethodID constructor = env->GetMethodID(
+            trackClass, "<init>", "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
+    if (constructor == nullptr) {
+        return nullptr;
+    }
+    jobjectArray result = env->NewObjectArray(static_cast<jsize>(streams.size()), trackClass, nullptr);
+    if (result == nullptr) {
+        return nullptr;
+    }
+    for (size_t i = 0; i < streams.size(); i++) {
+        const SubtitleStreamInfo &info = streams[i];
+        jstring language = toJavaString(env, info.language);
+        jstring title = toJavaString(env, info.title);
+        jstring codecName = toJavaString(env, info.codecName);
+        jobject track = env->NewObject(trackClass, constructor, (jint) info.streamIndex, language, title, codecName);
+        env->SetObjectArrayElement(result, static_cast<jsize>(i), track);
+        for (jobject ref : {track, (jobject) language, (jobject) title, (jobject) codecName}) {
+            env->DeleteLocalRef(ref);
+        }
+    }
+    return result;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_zu_videoplayer_VideoPlayer_nGetCurrentSubtitleTrack(JNIEnv *env, jobject instance, jlong handle)
+{
+    return fromHandle(handle)->core.getCurrentSubtitleStreamIndex();
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_zu_videoplayer_VideoPlayer_nSelectSubtitleTrack(JNIEnv *env, jobject instance, jlong handle, jint streamIndex)
+{
+    LOGD(TAG, "nSelectSubtitleTrack, player = %p, index = %d", fromHandle(handle), streamIndex);
+    return fromHandle(handle)->core.selectSubtitleStream(streamIndex);
 }
 
 extern "C" JNIEXPORT jstring JNICALL

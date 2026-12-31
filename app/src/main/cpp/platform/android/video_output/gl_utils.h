@@ -14,6 +14,9 @@ extern "C" {
 
 void create_vertex_objects(GLuint &VAO, GLuint &VBO, GLuint &EBO, float *vertexData, unsigned int *indices);
 
+/// 视频画面在屏幕上的显示范围，相对屏幕宽高的比例。大于1表示超出屏幕，会被裁掉
+bool compute_display_scale(int screenWidth, int screenHeight, int imageWidth, int imageHeight, int rotation, ScaleType scaleType, float &scaleX, float &scaleY);
+
 bool compute_vertex(int screenWidth, int screenHeight, int imageWidth, int imageHeight, int rotation, ScaleType scaleType, float *result);
 
 /**

@@ -413,3 +413,12 @@ FrameWrapper *PlayerCore::SyncEngine::requireVideo(void *userData, int64_t timeU
 void PlayerCore::SyncEngine::updateVideoPts(void *userData, int64_t ptsUS) {
     static_cast<SyncEngine *>(userData)->updateVideoPtsImpl(ptsUS);
 }
+
+shared_ptr<const SubtitleOverlay> PlayerCore::SyncEngine::requireSubtitle(void *userData, int64_t ptsUS, int width,
+                                                                          int height) {
+    auto *self = static_cast<SyncEngine *>(userData);
+    if (ptsUS == AV_NOPTS_VALUE && !self->getMediaClock(ptsUS)) {
+        return nullptr;
+    }
+    return self->owner->subtitleRenderer.getOverlay(ptsUS, width, height);
+}

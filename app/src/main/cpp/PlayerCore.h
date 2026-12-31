@@ -14,7 +14,9 @@
 #include "model/AudioStreamInfo.h"
 #include "model/FileDesc.h"
 #include "model/FrameWrapper.h"
+#include "model/SubtitleStreamInfo.h"
 #include "model/VideoStreamInfo.h"
+#include "subtitle/SubtitleRenderer.h"
 
 class FFmpegDecoder;
 class IAudioOutput;
@@ -38,6 +40,8 @@ public:
     void setSurface(void *surface);
     void setScreenSize(int width, int height);
     void setVideoScaleType(ScaleType type);
+    /// 字幕使用的fontconfig配置文件，下一次open时生效
+    void setSubtitleFontConfig(const std::string &path);
     /// 返回后不会再调用旧的callback
     void setPlayCallback(IPlayCallback *callback);
 
@@ -55,14 +59,19 @@ public:
 
     std::vector<AudioStreamInfo> getAudioStreamsInfo();
     std::vector<VideoStreamInfo> getVideoStreamsInfo();
+    std::vector<SubtitleStreamInfo> getSubtitleStreamsInfo();
 
     int getCurrentVideoStreamIndex();
     int getCurrentAudioStreamIndex();
+    /// 没有字幕时为-1
+    int getCurrentSubtitleStreamIndex();
 
     /// 切换轨道并从当前位置继续，序号不存在则关闭该类轨道
     bool selectVideoStream(int streamIndex);
     /// 同上。新的音轨无法播放时恢复原来的音轨，并返回false
     bool selectAudioStream(int streamIndex);
+    /// 序号不存在则关闭字幕。新的字幕无法打开时恢复原来的，并返回false
+    bool selectSubtitleStream(int streamIndex);
 
     /**
      * 音画同步。从FFmpegDecoder取帧，按媒体时钟决定何时交给输出端。
@@ -92,6 +101,8 @@ public:
         static void updateAudioPts(void *userData, int64_t ptsUS, int64_t durationUS);
         static FrameWrapper *requireVideo(void *userData, int64_t timeUS);
         static void updateVideoPts(void *userData, int64_t ptsUS);
+        static std::shared_ptr<const SubtitleOverlay> requireSubtitle(void *userData, int64_t ptsUS, int width,
+                                                                      int height);
 
     private:
         struct Clock {
@@ -176,6 +187,7 @@ private:
     IAudioOutput *audioOutput = nullptr;
     IVideoOutput *videoOutput = nullptr;
     SyncEngine sync;
+    SubtitleRenderer subtitleRenderer;
 
     std::recursive_mutex callbackMutex;
     IPlayCallback *playCallback = nullptr;
@@ -199,6 +211,8 @@ private:
     void resumeOutputs();
     void closeAudioOutput();
     void closeVideoOutput();
+    /// 按解码器当前的字幕轨启动渲染，没有字幕时不启动
+    void startSubtitleRenderer();
     /// 输出端打不开时关闭对应的轨道，否则另一路会一直等它
     void dropTracksWithoutOutput();
     /// 更换音频轨和对应的输出，解码器和输出都能打开才算成功

@@ -18,6 +18,9 @@
 #include "model/PacketWrapper.h"
 #include "model/StreamInfo.h"
 #include "model/StreamState.h"
+#include "model/SubtitleConfig.h"
+#include "model/SubtitleFrame.h"
+#include "model/SubtitleStreamInfo.h"
 #include "model/VideoStreamInfo.h"
 #include "util/ThreadSafeQueue.h"
 
@@ -66,18 +69,29 @@ public:
 
     std::vector<AudioStreamInfo> getAudioStreamsInfo() const;
     std::vector<VideoStreamInfo> getVideoStreamsInfo() const;
+    std::vector<SubtitleStreamInfo> getSubtitleStreamsInfo() const;
 
     int getCurrentVideoStreamIndex() const;
     int getCurrentAudioStreamIndex() const;
+    /// 没有字幕时为-1
+    int getCurrentSubtitleStreamIndex() const;
+    /// 当前字幕轨的信息，没有字幕时返回false。里面的字体在close之前有效
+    bool getSubtitleConfig(SubtitleConfig &config) const;
+    /// 见SubtitleFrame::serial
+    int getSubtitleSerial() const;
 
     /// 切换视频轨，序号不存在则关闭视频。调用前必须释放所有视频帧。
     bool selectVideoStream(int streamIndex);
     /// 切换音频轨，序号不存在则关闭音频。调用前必须释放所有音频帧。
     bool selectAudioStream(int streamIndex);
+    /// 切换字幕轨，序号不存在则关闭字幕
+    bool selectSubtitleStream(int streamIndex);
 
     /// 取下一帧，返回的对象归调用者所有。没有数据时返回空，流结束时返回带FLAG_EOS的空帧。
     FrameWrapper *requireAudio();
     FrameWrapper *requireVideo();
+    /// 取下一条字幕，返回的对象归调用者所有，没有时返回空
+    SubtitleFrame *requireSubtitle();
 
 private:
     /// 一条正在解码的轨道
@@ -106,8 +120,17 @@ private:
         bool needsPackets() const { return isActive() && !failed; }
     };
 
+    /// 字幕的数据量很小，在读线程里直接解码。它不影响读取的进度，也不参与播放完成的判断
+    struct SubtitleTrack {
+        AVCodecContext *codecCtx = nullptr;
+        int streamIndex = -1;
+        ThreadSafeQueue<SubtitleFrame *> frameQueue;
+        std::atomic_int serial{0};
+    };
+
     Track audioTrack{"audio"};
     Track videoTrack{"video"};
+    SubtitleTrack subtitleTrack;
 
     IAudioStreamCallback *audioStreamCallback = nullptr;
     IVideoStreamCallback *videoStreamCallback = nullptr;
@@ -118,6 +141,7 @@ private:
 
     std::map<int, StreamInfo> audioStreamMap;
     std::map<int, StreamInfo> videoStreamMap;
+    std::map<int, StreamInfo> subtitleStreamMap;
 
     std::thread *readStreamThread = nullptr;
     std::atomic_bool stopReadFlag{false};
@@ -144,6 +168,8 @@ private:
     bool setupStreams();
     void parseAudioStream(AVStream *stream);
     void parseVideoStream(AVStream *stream);
+    void parseSubtitleStream(AVStream *stream);
+    void openDefaultSubtitle();
 
     bool openAudioTrack(StreamInfo &info);
     bool openVideoTrack(StreamInfo &info);
@@ -153,6 +179,11 @@ private:
     bool selectStream(Track &track, std::map<int, StreamInfo> &streams, int streamIndex);
 
     static void flushTrack(Track &track);
+
+    bool openSubtitleTrack(int streamIndex);
+    void closeSubtitleTrack();
+    void flushSubtitleTrack();
+    void decodeSubtitle(const AVPacket *packet);
 
     // 以下两个方法需要持有workerLock
     void startWorkersLocked();

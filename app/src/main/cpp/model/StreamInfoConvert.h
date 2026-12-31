@@ -3,6 +3,7 @@
 #include "model/AudioStreamInfo.h"
 #include "model/ChannelLayout.h"
 #include "model/StreamInfo.h"
+#include "model/SubtitleStreamInfo.h"
 #include "model/VideoStreamInfo.h"
 
 extern "C" {
@@ -32,6 +33,15 @@ inline AudioStreamInfo toAudioStreamInfo(const StreamInfo &info) {
     out.title = info.title;
     out.codecName = info.codecName;
     out.codecType = info.codecType;
+    return out;
+}
+
+inline SubtitleStreamInfo toSubtitleStreamInfo(const StreamInfo &info) {
+    SubtitleStreamInfo out;
+    out.streamIndex = info.streamIndex;
+    out.language = info.language;
+    out.title = info.title;
+    out.codecName = info.codecName;
     return out;
 }
 

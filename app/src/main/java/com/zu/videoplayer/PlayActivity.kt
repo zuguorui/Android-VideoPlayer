@@ -19,6 +19,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.zu.videoplayer.bean.AudioTrack
+import com.zu.videoplayer.bean.SubtitleTrack
 import com.zu.videoplayer.databinding.ActivityPlayBinding
 import timber.log.Timber
 import java.util.Locale
@@ -65,6 +66,7 @@ class PlayActivity : AppCompatActivity() {
                 binding.seekPos.max = (duration / 1000).toInt()
                 binding.tvDuration.text = formatDuration(duration)
                 binding.btnAudioTrack.isVisible = player.getAudioTracks().size > 1
+                binding.btnSubtitleTrack.isVisible = player.getSubtitleTracks().isNotEmpty()
             }
         }
     }
@@ -140,7 +142,7 @@ class PlayActivity : AppCompatActivity() {
 
     private var isSeeking = false
 
-    private var audioTrackDialog: AlertDialog? = null
+    private var trackDialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -182,6 +184,7 @@ class PlayActivity : AppCompatActivity() {
 
     private fun initViews() {
         binding.btnAudioTrack.setOnClickListener { showAudioTrackDialog() }
+        binding.btnSubtitleTrack.setOnClickListener { showSubtitleTrackDialog() }
 
         binding.btnPlay.setOnClickListener {
             if (isPlaying) {
@@ -224,7 +227,7 @@ class PlayActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         Timber.d("onDestroy")
-        audioTrackDialog?.dismiss()
+        trackDialog?.dismiss()
         player.release()
         super.onDestroy()
     }
@@ -241,26 +244,50 @@ class PlayActivity : AppCompatActivity() {
 
 
     private fun showAudioTrackDialog() {
-        if (audioTrackDialog?.isShowing == true) {
+        val tracks = player.getAudioTracks()
+        val labels = tracks.mapIndexed { i, track -> audioTrackLabel(i, track) }
+        val current = tracks.indexOfFirst { it.streamIndex == player.getCurrentAudioTrack() }
+        showTrackDialog(R.string.audio_track, labels, current) { which ->
+            if (!player.selectAudioTrack(tracks[which].streamIndex)) {
+                Toast.makeText(this, R.string.audio_track_not_supported, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun showSubtitleTrackDialog() {
+        val tracks = player.getSubtitleTracks()
+        // 第一项是关闭
+        val labels = listOf(getString(R.string.subtitle_off)) + tracks.mapIndexed { i, track -> subtitleTrackLabel(i, track) }
+        val current = tracks.indexOfFirst { it.streamIndex == player.getCurrentSubtitleTrack() } + 1
+        showTrackDialog(R.string.subtitle_track, labels, current) { which ->
+            if (!player.selectSubtitleTrack(if (which == 0) -1 else tracks[which - 1].streamIndex)) {
+                Toast.makeText(this, R.string.subtitle_track_not_supported, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun showTrackDialog(title: Int, labels: List<String>, current: Int, onSelected: (Int) -> Unit) {
+        if (trackDialog?.isShowing == true) {
             return
         }
-        val tracks = player.getAudioTracks()
-        val labels = tracks.mapIndexed { i, track -> audioTrackLabel(i, track) }.toTypedArray()
-        val current = tracks.indexOfFirst { it.streamIndex == player.getCurrentAudioTrack() }
         // 使用控制栏的主题，保持深色
-        val dialog = MaterialAlertDialogBuilder(binding.btnAudioTrack.context, R.style.ThemeOverlay_App_PlayerDialog)
-            .setTitle(R.string.audio_track)
-            .setSingleChoiceItems(labels, current) { dialog, which ->
+        val dialog = MaterialAlertDialogBuilder(binding.btnPlay.context, R.style.ThemeOverlay_App_PlayerDialog)
+            .setTitle(title)
+            .setSingleChoiceItems(labels.toTypedArray(), current) { dialog, which ->
                 dialog.dismiss()
-                if (!player.selectAudioTrack(tracks[which].streamIndex)) {
-                    Toast.makeText(this, R.string.audio_track_not_supported, Toast.LENGTH_SHORT).show()
-                }
+                onSelected(which)
             }
             .create()
         // 对话框是单独的窗口，不隐藏的话弹出时system bars会跟着出现
         dialog.window?.let { hideSystemBars(it) }
         dialog.show()
-        audioTrackDialog = dialog
+        trackDialog = dialog
+    }
+
+    private fun subtitleTrackLabel(index: Int, track: SubtitleTrack): String {
+        val names = listOfNotNull(track.languageName, track.title.trim().ifEmpty { null })
+            .ifEmpty { listOf(getString(R.string.subtitle_track_number, index + 1)) }
+        return (names + track.formatName).joinToString(" · ")
     }
 
     private fun audioTrackLabel(index: Int, track: AudioTrack): String {

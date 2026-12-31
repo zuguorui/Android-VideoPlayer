@@ -4,6 +4,8 @@
 
 #include "GLESRender.h"
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "platform/Log.h"
@@ -43,6 +45,10 @@ void GLESRender::setScreenSize(int width, int height) {
 
 void GLESRender::setScaleType(ScaleType type) {
     scaleType = type;
+}
+
+void GLESRender::setSubtitleProvider(SubtitleProvider provider) {
+    subtitleProvider = std::move(provider);
 }
 
 bool GLESRender::prepareWindow(const FrameWrapper *frame) {
@@ -109,29 +115,90 @@ bool GLESRender::refresh(const FrameWrapper *frame, int64_t presentTimeNS) {
     }
     renderLogic->setFrameSize(frame->width(), frame->height());
     renderLogic->setRotation(videoFormat.rotate);
+    frameWidth = frame->width();
+    frameHeight = frame->height();
+    contentPtsUS = frame->pts();
     hasContent = true;
+    updateSubtitle(contentPtsUS);
     return drawAndSwap(presentTimeNS);
 }
 
 void GLESRender::redraw() {
     if (hasContent) {
+        updateSubtitle(contentPtsUS);
         drawAndSwap();
     }
 }
 
-bool GLESRender::drawAndSwap(int64_t presentTimeNS) {
-    int width = screenWidth, height = screenHeight;
+void GLESRender::refreshSubtitle(int64_t presentTimeNS) {
+    if (!hasContent) {
+        return;
+    }
+    const std::shared_ptr<const SubtitleOverlay> previous = subtitle;
+    updateSubtitle(AV_NOPTS_VALUE);
+    if (subtitle != previous) {
+        drawAndSwap(presentTimeNS);
+    }
+}
+
+void GLESRender::getOutputSize(int &width, int &height) const {
+    width = screenWidth;
+    height = screenHeight;
     if (width <= 0 || height <= 0) {
         // 外部没有设置过尺寸
         eglWindow.getSize(width, height);
     }
+}
+
+bool GLESRender::getDisplayRect(int &left, int &top, int &width, int &height) const {
+    int outputWidth = 0, outputHeight = 0;
+    getOutputSize(outputWidth, outputHeight);
+    float scaleX, scaleY;
+    if (!compute_display_scale(outputWidth, outputHeight, frameWidth, frameHeight, videoFormat.rotate, scaleType,
+                               scaleX, scaleY)) {
+        return false;
+    }
+    width = (int) std::lround((float) outputWidth * std::min(scaleX, 1.0f));
+    height = (int) std::lround((float) outputHeight * std::min(scaleY, 1.0f));
+    left = (outputWidth - width) / 2;
+    top = (outputHeight - height) / 2;
+    return true;
+}
+
+void GLESRender::updateSubtitle(int64_t ptsUS) {
+    int left, top, width, height;
+    if (subtitleProvider && getDisplayRect(left, top, width, height)) {
+        subtitle = subtitleProvider(ptsUS, width, height);
+    }
+}
+
+void GLESRender::drawSubtitle() {
+    int left, top, width, height;
+    if ((!subtitle && !subtitleLayer) || !getDisplayRect(left, top, width, height)) {
+        return;
+    }
+    if (!subtitleLayer) {
+        subtitleLayer = std::make_unique<SubtitleLayer>(eglWindow.getOutputTrc());
+    }
+    int outputWidth = 0, outputHeight = 0;
+    getOutputSize(outputWidth, outputHeight);
+    subtitleLayer->draw(subtitle, left, top, width, height, outputWidth, outputHeight);
+}
+
+bool GLESRender::drawAndSwap(int64_t presentTimeNS) {
+    int width = 0, height = 0;
+    getOutputSize(width, height);
     renderLogic->setScreenSize(width, height);
     renderLogic->setScaleType(scaleType);
     renderLogic->draw();
+    drawSubtitle();
     return eglWindow.swapBuffer(presentTimeNS);
 }
 
 void GLESRender::releaseRenderLogic() {
+    // 窗口可能会重建，字幕的GL资源也要一起释放
+    subtitleLayer.reset();
+    subtitle.reset();
     delete renderLogic;
     renderLogic = nullptr;
     renderFormat = AV_PIX_FMT_NONE;

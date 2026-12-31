@@ -5,9 +5,11 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include "defines/ScaleType.h"
 #include "model/FrameWrapper.h"
 #include "model/VideoFormat.h"
+#include "subtitle/SubtitleOverlay.h"
 
 extern "C" {
 #include "FFmpeg/libavcodec/codec_par.h"
@@ -21,6 +23,10 @@ struct VideoOutputCallback {
     /// 取timeUS时刻应该显示的一帧，返回的对象归调用者所有。还没到时间或没有数据时返回空。
     /// timeUS使用steady_clock，应传入vsync的时间而不是当前时间，否则线程唤醒的早晚会影响选帧
     FrameWrapper *(*requireVideo)(void *userData, int64_t timeUS) = nullptr;
+    /// 取叠加在画面上的字幕，没有时返回空。ptsUS是画面的时间戳，AV_NOPTS_VALUE表示使用当前的媒体时钟。
+    /// width和height是视频画面在屏幕上的显示区域。不会阻塞，每次绘制都要调用
+    std::shared_ptr<const SubtitleOverlay> (*requireSubtitle)(void *userData, int64_t ptsUS, int width,
+                                                              int height) = nullptr;
 };
 
 /**
@@ -48,6 +54,9 @@ public:
 
     /// 等待正在进行的渲染结束，并清除已经送出但还没有显示的图像，seek时使用
     virtual void flush() = 0;
+
+    /// 重新绘制当前的画面，关闭字幕时使用
+    virtual void redraw() = 0;
 
     virtual void setScreenSize(int width, int height) = 0;
     virtual void setScaleType(ScaleType type) = 0;

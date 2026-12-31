@@ -25,8 +25,10 @@ file(GLOB CPP_FILES
         "src/main/cpp/platform/*.cpp",
         "src/main/cpp/platform/android/*.cpp",
         "src/main/cpp/platform/android/audio_output/*.cpp",
+        "src/main/cpp/platform/android/subtitle/*.cpp",
         "src/main/cpp/platform/android/video_output/*.cpp",
         "src/main/cpp/platform/android/video_output/render_logic/*.cpp",
+        "src/main/cpp/subtitle/*.cpp",
         "src/main/cpp/util/*.cpp",
         "src/main/cpp/librtmp/*.c"
         "src/main/cpp/h264_analyze/*.cpp"
@@ -102,6 +104,7 @@ target_link_libraries( # Specifies the target library.
         ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libavutil.so
         ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libswresample.so
         ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libswscale.so
+        ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libass.so
         ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libcrypto.so
         ${CMAKE_SOURCE_DIR}/jniLibs/${ANDROID_ABI}/libssl.so
         )

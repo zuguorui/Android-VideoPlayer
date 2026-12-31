@@ -19,6 +19,9 @@ static constexpr auto VSYNC_TIMEOUT = chrono::milliseconds(20);
 /// 留少了，送帧的时刻会落在合成的截止点附近，有的帧赶上有的赶不上，画面停留的时间就忽长忽短
 static constexpr int64_t MIN_PRESENT_LEAD_NS = 23 * 1000 * 1000;
 
+/// 超过这个时间没有新的视频帧，才单独更新字幕。正常情况下字幕跟着视频帧一起绘制，不增加额外的送帧
+static constexpr int64_t SUBTITLE_REFRESH_NS = 100 * 1000 * 1000;
+
 static int64_t choosePresentTime(int64_t vsyncTimeNS, int64_t periodNS) {
     const int64_t count = (MIN_PRESENT_LEAD_NS + periodNS - 1) / periodNS;
     // 系统会在不早于指定时间的第一个vsync显示。提前半个周期，避免微小的误差导致错过目标
@@ -100,30 +103,38 @@ void OpenGLESPlayer2::pause() {
 
 void OpenGLESPlayer2::flush() {
     lock_guard<mutex> lock(renderMutex);
+    lastFrameTimeNS = 0;
     if (imageReader) {
         imageReader->drain();
     }
 }
 
-void OpenGLESPlayer2::setScreenSize(int width, int height) {
-    screenWidth = width;
-    screenHeight = height;
+void OpenGLESPlayer2::redraw() {
     needRedraw = true;
     wakeUp();
 }
 
+void OpenGLESPlayer2::setScreenSize(int width, int height) {
+    screenWidth = width;
+    screenHeight = height;
+    redraw();
+}
+
 void OpenGLESPlayer2::setScaleType(ScaleType type) {
     scaleType = type;
-    needRedraw = true;
-    wakeUp();
+    redraw();
 }
 
 void OpenGLESPlayer2::renderLoop() {
     LOGD(TAG, "render loop start");
     GLESRender glesRender;
     glesRender.config(window, videoFormat, imageReader);
+    glesRender.setSubtitleProvider([this](int64_t ptsUS, int width, int height) {
+        return callback.requireSubtitle(callback.userData, ptsUS, width, height);
+    });
     render = &glesRender;
     failedCount = 0;
+    lastFrameTimeNS = 0;
 
     while (!exitFlag) {
         if (needRedraw.exchange(false)) {
@@ -179,8 +190,12 @@ void OpenGLESPlayer2::renderFrame(int64_t timeNS, int64_t presentTimeNS) {
     lock_guard<mutex> lock(renderMutex);
     FrameWrapper *frame = callback.requireVideo(callback.userData, timeNS / 1000);
     if (!frame) {
+        if (lastFrameTimeNS > 0 && timeNS - lastFrameTimeNS > SUBTITLE_REFRESH_NS) {
+            render->refreshSubtitle(presentTimeNS);
+        }
         return;
     }
+    lastFrameTimeNS = timeNS;
     if (render->refresh(frame, presentTimeNS)) {
         failedCount = 0;
     } else if (failedCount++ % 60 == 0) {

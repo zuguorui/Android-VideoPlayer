@@ -35,8 +35,36 @@ void create_vertex_objects(GLuint &VAO, GLuint &VBO, GLuint &EBO, float *vertexD
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 }
 
+bool compute_display_scale(int screenWidth, int screenHeight, int imageWidth, int imageHeight, int rotation, ScaleType scaleType, float &scaleX, float &scaleY) {
+    if (screenWidth == 0 || screenHeight == 0 || imageWidth == 0 || imageHeight == 0) {
+        return false;
+    }
+
+    // 如果是旋转90或者-90，交换图像宽高
+    if (rotation % 180 != 0) {
+        std::swap(imageWidth, imageHeight);
+    }
+
+    float frameW2H = imageWidth * 1.0f / imageHeight;
+    float screenW2H = screenWidth * 1.0f / screenHeight;
+
+    // FIT以较紧的一边为准，另一边留黑边；FULL以较松的一边为准，超出视图的部分会被裁掉
+    scaleX = scaleY = 1;
+    if (scaleType != ScaleType::FILL) {
+        const bool fitWidth = (frameW2H >= screenW2H) == (scaleType == ScaleType::FIT);
+        if (fitWidth) {
+            scaleY = screenW2H / frameW2H;
+        } else {
+            scaleX = frameW2H / screenW2H;
+        }
+    }
+    return true;
+}
+
 bool compute_vertex(int screenWidth, int screenHeight, int imageWidth, int imageHeight, int rotation, ScaleType scaleType, float *result) {
-    if (screenWidth == 0 || screenHeight == 0 || imageWidth == 0 || imageHeight == 0 || result == nullptr) {
+    float scaleX, scaleY;
+    if (result == nullptr ||
+        !compute_display_scale(screenWidth, screenHeight, imageWidth, imageHeight, rotation, scaleType, scaleX, scaleY)) {
         return false;
     }
 
@@ -48,24 +76,6 @@ bool compute_vertex(int screenWidth, int screenHeight, int imageWidth, int image
     frameTop = 1;
     frameBottom = 0;
 
-    // 如果是旋转90或者-90，交换图像宽高
-    if (rotation % 180 != 0) {
-        std::swap(imageWidth, imageHeight);
-    }
-
-    float frameW2H = imageWidth * 1.0f / imageHeight;
-    float screenW2H = screenWidth * 1.0f / screenHeight;
-
-    // FIT以较紧的一边为准，另一边留黑边；FULL以较松的一边为准，超出视图的部分会被裁掉
-    float scaleX = 1, scaleY = 1;
-    if (scaleType != ScaleType::FILL) {
-        const bool fitWidth = (frameW2H >= screenW2H) == (scaleType == ScaleType::FIT);
-        if (fitWidth) {
-            scaleY = screenW2H / frameW2H;
-        } else {
-            scaleX = frameW2H / screenW2H;
-        }
-    }
     screenLeft = -scaleX;
     screenRight = scaleX;
     screenTop = scaleY;

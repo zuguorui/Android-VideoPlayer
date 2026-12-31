@@ -40,6 +40,8 @@ public:
 
     void flush() override;
 
+    void redraw() override;
+
     void setScreenSize(int width, int height) override;
 
     void setScaleType(ScaleType type) override;
@@ -70,9 +72,11 @@ private:
     /// 渲染一帧期间持有，flush通过它等待渲染结束
     std::mutex renderMutex;
 
-    // 以下只在渲染线程访问
+    // 以下只在渲染线程访问，lastFrameTimeNS由renderMutex保护
     GLESRender *render = nullptr;
     int failedCount = 0;
+    /// 最近一次显示视频帧的时间，0表示还没有显示过，或者刚刚seek
+    int64_t lastFrameTimeNS = 0;
 
     void wakeUp();
 

@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstring>
 
 #include "FFmpegCodec.h"
 #include "defines/Constant.h"
@@ -29,6 +30,8 @@ static constexpr int64_t STOP_READ_GRACE_US = 300 * 1000;
 static constexpr int MAX_CONTINUOUS_READ_ERROR = 50;
 /// 解码器连续多少次返回外部错误时，认为它已经失效
 static constexpr int MAX_CONTINUOUS_DECODE_ERROR = 30;
+/// 字幕队列的上限，超过时丢掉最早的。正常情况下很快会被取走，退到后台没有渲染时才会堆积
+static constexpr int MAX_SUBTITLE_FRAME_COUNT = 100;
 
 static void sleepMS(int ms) {
     this_thread::sleep_for(chrono::milliseconds(ms));
@@ -58,6 +61,37 @@ static void parseParams(AVDictionary **options, const vector<string> &params) {
             av_dict_set(options, key.c_str(), value.c_str(), 0);
         }
     }
+}
+
+/// 文件里的附件是不是字体
+static bool isFontAttachment(const AVStream *stream) {
+    const AVCodecParameters *par = stream->codecpar;
+    if (par->codec_type != AVMEDIA_TYPE_ATTACHMENT || !par->extradata || par->extradata_size <= 0) {
+        return false;
+    }
+    if (par->codec_id == AV_CODEC_ID_TTF || par->codec_id == AV_CODEC_ID_OTF) {
+        return true;
+    }
+    const AVDictionaryEntry *mimeType = av_dict_get(stream->metadata, "mimetype", nullptr, 0);
+    return mimeType && strstr(mimeType->value, "font");
+}
+
+/// 复制图像字幕的一块。data[0]是调色板的序号，data[1]是调色板
+static bool copySubtitleBitmap(const AVSubtitleRect *rect, SubtitleBitmap &out) {
+    if (rect->w <= 0 || rect->h <= 0 || !rect->data[0] || !rect->data[1]) {
+        return false;
+    }
+    out.x = rect->x;
+    out.y = rect->y;
+    out.width = rect->w;
+    out.height = rect->h;
+    out.indices.resize((size_t) rect->w * rect->h);
+    for (int row = 0; row < rect->h; row++) {
+        memcpy(out.indices.data() + (size_t) row * rect->w, rect->data[0] + (ptrdiff_t) row * rect->linesize[0],
+               rect->w);
+    }
+    memcpy(out.palette.data(), rect->data[1], sizeof(out.palette));
+    return true;
 }
 
 FFmpegDecoder::~FFmpegDecoder() {
@@ -115,12 +149,14 @@ void FFmpegDecoder::close() {
 
     closeTrack(audioTrack);
     closeTrack(videoTrack);
+    closeSubtitleTrack();
 
     for (auto &kv : audioStreamMap) {
         av_channel_layout_uninit(&kv.second.channelLayout);
     }
     audioStreamMap.clear();
     videoStreamMap.clear();
+    subtitleStreamMap.clear();
 
     avformat_close_input(&formatCtx);
 
@@ -160,6 +196,8 @@ bool FFmpegDecoder::setupStreams() {
                    !(stream->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
             // 音频文件的封面也是视频流，但只有一帧，不能参与播放
             parseVideoStream(stream);
+        } else if (stream->codecpar->codec_type == AVMEDIA_TYPE_SUBTITLE) {
+            parseSubtitleStream(stream);
         }
     }
 
@@ -174,7 +212,13 @@ bool FFmpegDecoder::setupStreams() {
         }
     }
 
-    LOGI(TAG, "select audio index = %d, video index = %d", audioTrack.state.streamIndex, videoTrack.state.streamIndex);
+    // 字幕叠加在画面上，没有视频就不需要
+    if (videoTrack.isActive()) {
+        openDefaultSubtitle();
+    }
+
+    LOGI(TAG, "select audio index = %d, video index = %d, subtitle index = %d", audioTrack.state.streamIndex,
+         videoTrack.state.streamIndex, subtitleTrack.streamIndex);
     if (!audioTrack.isActive() && !videoTrack.isActive()) {
         LOGE(TAG, "neither audio stream nor video stream found");
         return false;
@@ -232,6 +276,31 @@ void FFmpegDecoder::parseVideoStream(AVStream *stream) {
     const char *pixFmtName = av_get_pix_fmt_name(info.pixelFormat);
     LOGD(TAG, "video stream %d: %s, %s, %dx%d, fps = %.2f, rotate = %d", info.streamIndex, info.codecName.c_str(),
          pixFmtName ? pixFmtName : "unknown", info.width, info.height, info.fps, info.rotate);
+}
+
+void FFmpegDecoder::parseSubtitleStream(AVStream *stream) {
+    if (!avcodec_find_decoder(stream->codecpar->codec_id)) {
+        LOGW(TAG, "no decoder for subtitle stream %d, %s", stream->index, avcodec_get_name(stream->codecpar->codec_id));
+        return;
+    }
+    StreamInfo info;
+    fillCommonStreamFields(info, stream);
+    subtitleStreamMap[stream->index] = info;
+    LOGD(TAG, "subtitle stream %d: %s, language = %s, title = %s", info.streamIndex, info.codecName.c_str(),
+         info.language.c_str(), info.title.c_str());
+}
+
+void FFmpegDecoder::openDefaultSubtitle() {
+    for (const bool onlyDefault : {true, false}) {
+        for (const auto &kv : subtitleStreamMap) {
+            if (onlyDefault && !(kv.second.disposition & AV_DISPOSITION_DEFAULT)) {
+                continue;
+            }
+            if (openSubtitleTrack(kv.first)) {
+                return;
+            }
+        }
+    }
 }
 
 // endregion
@@ -355,6 +424,66 @@ void FFmpegDecoder::closeTrack(Track &track) {
     delete track.codec;
     track.codec = nullptr;
     track.state = StreamState();
+}
+
+bool FFmpegDecoder::openSubtitleTrack(int streamIndex) {
+    AVStream *stream = formatCtx->streams[streamIndex];
+    const AVCodec *codec = avcodec_find_decoder(stream->codecpar->codec_id);
+    AVCodecContext *ctx = codec ? avcodec_alloc_context3(codec) : nullptr;
+    if (!ctx) {
+        return false;
+    }
+    int ret = avcodec_parameters_to_context(ctx, stream->codecpar);
+    if (ret >= 0) {
+        // 解码器用它把时间戳换算成微秒
+        ctx->pkt_timebase = stream->time_base;
+        ret = avcodec_open2(ctx, codec, nullptr);
+    }
+    if (ret < 0) {
+        LOGE(TAG, "open subtitle stream %d failed, err = %s", streamIndex, av_err2str(ret));
+        avcodec_free_context(&ctx);
+        return false;
+    }
+    subtitleTrack.codecCtx = ctx;
+    subtitleTrack.streamIndex = streamIndex;
+    stream->discard = AVDISCARD_DEFAULT;
+    return true;
+}
+
+void FFmpegDecoder::closeSubtitleTrack() {
+    if (formatCtx && subtitleTrack.streamIndex >= 0) {
+        formatCtx->streams[subtitleTrack.streamIndex]->discard = AVDISCARD_ALL;
+    }
+    flushSubtitleTrack();
+    avcodec_free_context(&subtitleTrack.codecCtx);
+    subtitleTrack.streamIndex = -1;
+}
+
+void FFmpegDecoder::flushSubtitleTrack() {
+    subtitleTrack.frameQueue.clearAndDrain([](SubtitleFrame *frame) { delete frame; });
+    if (subtitleTrack.codecCtx) {
+        avcodec_flush_buffers(subtitleTrack.codecCtx);
+    }
+}
+
+bool FFmpegDecoder::selectSubtitleStream(int streamIndex) {
+    if (!formatCtx) {
+        return false;
+    }
+    const bool exists = subtitleStreamMap.count(streamIndex) > 0;
+    if (exists ? subtitleTrack.streamIndex == streamIndex : subtitleTrack.streamIndex < 0) {
+        return true;
+    }
+
+    waitSeekFinished();
+    lock_guard<mutex> lock(workerLock);
+    stopWorkersLocked();
+    closeSubtitleTrack();
+    const bool success = !exists || openSubtitleTrack(streamIndex);
+    if (playRequested) {
+        startWorkersLocked();
+    }
+    return success;
 }
 
 bool FFmpegDecoder::selectStream(Track &track, map<int, StreamInfo> &streams, int streamIndex) {
@@ -541,6 +670,7 @@ void FFmpegDecoder::doSeek(int64_t posUS, bool accurate) {
         lock_guard<mutex> lock(workerLock);
         stopWorkersLocked();
     }
+    subtitleTrack.serial++;
     // 此时seekingFlag已经置位，requireAudio/requireVideo不会再返回新的帧
     if (decoderCallback) {
         decoderCallback->onSeekStateChanged(true);
@@ -548,6 +678,7 @@ void FFmpegDecoder::doSeek(int64_t posUS, bool accurate) {
 
     flushTrack(audioTrack);
     flushTrack(videoTrack);
+    flushSubtitleTrack();
     readFinished = false;
     stopReadFlag = false;
 
@@ -612,6 +743,11 @@ void FFmpegDecoder::readStreamLoop() {
 
         if (ret >= 0) {
             continuousError = 0;
+            if (packet->stream_index == subtitleTrack.streamIndex) {
+                decodeSubtitle(packet);
+                av_packet_free(&packet);
+                continue;
+            }
             Track *track = nullptr;
             if (packet->stream_index == audioTrack.state.streamIndex) {
                 track = &audioTrack;
@@ -653,6 +789,59 @@ void FFmpegDecoder::readStreamLoop() {
         sleepMS(10);
     }
     LOGD(TAG, "read loop exit");
+}
+
+void FFmpegDecoder::decodeSubtitle(const AVPacket *packet) {
+    AVSubtitle subtitle = {};
+    int gotSubtitle = 0;
+    const int ret = avcodec_decode_subtitle2(subtitleTrack.codecCtx, &subtitle, &gotSubtitle, packet);
+    if (ret < 0) {
+        LOGW(TAG, "decode subtitle failed, err = %s", av_err2str(ret));
+        return;
+    }
+    if (!gotSubtitle) {
+        return;
+    }
+
+    const AVRational timeBase = subtitleTrack.codecCtx->pkt_timebase;
+    auto *frame = new SubtitleFrame();
+    frame->serial = subtitleTrack.serial;
+    if (subtitle.pts != AV_NOPTS_VALUE) {
+        frame->ptsUS = subtitle.pts;
+    } else if (packet->dts != AV_NOPTS_VALUE) {
+        frame->ptsUS = av_rescale_q(packet->dts, timeBase, TIME_BASE_MICRO_SECOND);
+    }
+    frame->ptsUS += (int64_t) subtitle.start_display_time * 1000;
+    // PGS没有结束时间，解码器给出的是UINT32_MAX
+    if (subtitle.end_display_time != UINT32_MAX && subtitle.end_display_time > subtitle.start_display_time) {
+        frame->durationUS = (int64_t) (subtitle.end_display_time - subtitle.start_display_time) * 1000;
+    } else if (packet->duration > 0) {
+        frame->durationUS = av_rescale_q(packet->duration, timeBase, TIME_BASE_MICRO_SECOND);
+    }
+
+    frame->canvasWidth = subtitleTrack.codecCtx->width;
+    frame->canvasHeight = subtitleTrack.codecCtx->height;
+    for (unsigned i = 0; i < subtitle.num_rects; i++) {
+        const AVSubtitleRect *rect = subtitle.rects[i];
+        SubtitleBitmap bitmap;
+        if (rect->type == SUBTITLE_BITMAP) {
+            if (copySubtitleBitmap(rect, bitmap)) {
+                frame->bitmaps.push_back(std::move(bitmap));
+            }
+        } else if (rect->ass) {
+            frame->events.emplace_back(rect->ass);
+        }
+    }
+    avsubtitle_free(&subtitle);
+
+    while (subtitleTrack.frameQueue.getSize() >= MAX_SUBTITLE_FRAME_COUNT) {
+        auto oldest = subtitleTrack.frameQueue.pop();
+        if (!oldest.has_value()) {
+            break;
+        }
+        delete oldest.value();
+    }
+    subtitleTrack.frameQueue.push(frame);
 }
 
 void FFmpegDecoder::fixFrameTimestamp(Track &track, AVFrame *frame) const {
@@ -769,6 +958,14 @@ FrameWrapper *FFmpegDecoder::requireVideo() {
     return seekingFlag ? nullptr : popFrame(videoTrack);
 }
 
+SubtitleFrame *FFmpegDecoder::requireSubtitle() {
+    if (seekingFlag) {
+        return nullptr;
+    }
+    auto opt = subtitleTrack.frameQueue.pop();
+    return opt.has_value() ? opt.value() : nullptr;
+}
+
 // endregion
 
 // region getter & setter
@@ -796,6 +993,45 @@ vector<VideoStreamInfo> FFmpegDecoder::getVideoStreamsInfo() const {
     }
     return out;
 }
+
+vector<SubtitleStreamInfo> FFmpegDecoder::getSubtitleStreamsInfo() const {
+    vector<SubtitleStreamInfo> out;
+    for (const auto &kv : subtitleStreamMap) {
+        out.push_back(toSubtitleStreamInfo(kv.second));
+    }
+    return out;
+}
+
+bool FFmpegDecoder::getSubtitleConfig(SubtitleConfig &config) const {
+    const AVCodecContext *ctx = subtitleTrack.codecCtx;
+    if (!ctx) {
+        return false;
+    }
+    config = SubtitleConfig();
+    const AVCodecDescriptor *descriptor = avcodec_descriptor_get(ctx->codec_id);
+    if (descriptor && (descriptor->props & AV_CODEC_PROP_BITMAP_SUB)) {
+        config.type = SubtitleType::BITMAP;
+        return true;
+    }
+    config.type = ctx->codec_id == AV_CODEC_ID_ASS || ctx->codec_id == AV_CODEC_ID_SSA ? SubtitleType::ASS
+                                                                                       : SubtitleType::TEXT;
+    if (ctx->subtitle_header && ctx->subtitle_header_size > 0) {
+        config.header.assign((const char *) ctx->subtitle_header, ctx->subtitle_header_size);
+    }
+    for (unsigned i = 0; i < formatCtx->nb_streams; i++) {
+        const AVStream *stream = formatCtx->streams[i];
+        if (isFontAttachment(stream)) {
+            const AVDictionaryEntry *name = av_dict_get(stream->metadata, "filename", nullptr, 0);
+            config.fonts.push_back({name ? name->value : "", stream->codecpar->extradata,
+                                    (size_t) stream->codecpar->extradata_size});
+        }
+    }
+    return true;
+}
+
+int FFmpegDecoder::getSubtitleSerial() const { return subtitleTrack.serial; }
+
+int FFmpegDecoder::getCurrentSubtitleStreamIndex() const { return subtitleTrack.streamIndex; }
 
 int FFmpegDecoder::getCurrentVideoStreamIndex() const { return videoTrack.state.streamIndex; }
 

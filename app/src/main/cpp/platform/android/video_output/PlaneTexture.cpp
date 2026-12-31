@@ -22,11 +22,19 @@ PlaneTexture::~PlaneTexture() {
     glDeleteTextures(1, &texture);
 }
 
+static GLenum pixelFormat(int componentCount) {
+    return componentCount == 1 ? GL_RED : componentCount == 2 ? GL_RG : GL_RGBA;
+}
+
+static GLint internalFormat(int componentCount) {
+    return componentCount == 1 ? GL_R8 : componentCount == 2 ? GL_RG8 : GL_RGBA8;
+}
+
 bool PlaneTexture::upload(const uint8_t *data, int linesize, int newWidth, int newHeight) {
     if (!data || newWidth <= 0 || newHeight <= 0) {
         return false;
     }
-    const GLenum format = componentCount == 1 ? GL_RED : GL_RG;
+    const GLenum format = pixelFormat(componentCount);
     const int rowBytes = newWidth * componentCount;
     // 解码器输出的每一行末尾通常有填充，跨度合适时整块拷贝，由GL跳过填充部分
     const bool copyWhole = linesize >= rowBytes && linesize % componentCount == 0;
@@ -62,8 +70,8 @@ bool PlaneTexture::upload(const uint8_t *data, int linesize, int newWidth, int n
     if (newWidth != width || newHeight != height) {
         width = newWidth;
         height = newHeight;
-        glTexImage2D(GL_TEXTURE_2D, 0, componentCount == 1 ? GL_R8 : GL_RG8, width, height, 0, format,
-                     GL_UNSIGNED_BYTE, nullptr);
+        glTexImage2D(GL_TEXTURE_2D, 0, internalFormat(componentCount), width, height, 0, format, GL_UNSIGNED_BYTE,
+                     nullptr);
     } else {
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, format, GL_UNSIGNED_BYTE, nullptr);
     }
