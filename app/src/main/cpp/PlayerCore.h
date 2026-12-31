@@ -68,6 +68,7 @@ public:
      * 音画同步。从FFmpegDecoder取帧，按媒体时钟决定何时交给输出端。
      *
      * 有音频时以音频为主时钟；没有音频，或者音频还没有开始时，以视频为时钟。
+     * 视频始终按自己的时钟显示，音频时钟只用来检查偏差：音频回调的时间不均匀，直接用它选帧会让画面忽快忽慢。
      * requireAudio在音频线程调用，requireVideo在渲染线程调用。
      */
     class SyncEngine {
@@ -99,6 +100,8 @@ public:
             int64_t updateTimeUS = 0;
             /// 最多可以外推的时长。数据断供时时钟会停在这里
             int64_t maxElapsedUS = 0;
+            /// 前进的速度，只有视频追赶或等待音频时才不是1
+            double speed = 1;
         };
 
         PlayerCore *owner;
@@ -107,6 +110,8 @@ public:
         std::mutex clockMutex;
         Clock audioClock;
         Clock videoClock;
+        /// 视频时钟比音频时钟快多少的滑动平均
+        double averageDiffUS = 0;
         bool running = false;
         int64_t frozenAtUS = 0;
         /// 音频时间戳发生了回退（例如拼接的流），需要丢弃还停留在旧时间线上的视频帧
@@ -121,7 +126,14 @@ public:
 
         std::mutex videoMutex;
         FrameWrapper *pendingVideoFrame = nullptr;
+        /// 视频从什么时候开始等音频起播，0表示没有在等
+        int64_t videoBlockedSinceUS = 0;
 
+        /// 第一帧画面已经解出来，音频可以开始了
+        std::atomic_bool firstVideoReady{false};
+        std::atomic<int64_t> firstVideoPts{0};
+        /// 音频开头比视频晚，视频不用等它
+        std::atomic_bool audioStartsLate{false};
         std::atomic_bool firstVideoShown{false};
         /// 视频解码跟不上，让音频停下来等
         std::atomic_bool starveAudio{false};
@@ -137,10 +149,18 @@ public:
         void updateVideoPtsImpl(int64_t ptsUS);
 
         bool shouldHoldAudio(int64_t ptsUS);
+        /// 起播时是否要继续等音频。音频已经开始时，让视频时钟从音频时钟的位置起步
+        bool shouldHoldVideo(int64_t timeUS);
+        /// 偏差过大时调整视频时钟，靠近音频时钟
+        void correctVideoClock(int64_t timeUS);
         bool canTakeFrames() const;
 
         /// timeUS时刻的媒体时钟，时间使用steady_clock
         bool getMediaClockAt(int64_t timeUS, int64_t &ptsUS);
+        bool getVideoClockAt(int64_t timeUS, int64_t &ptsUS);
+        void setVideoClockLocked(int64_t ptsUS, int64_t timeUS, double speed = 1);
+        /// 音频时钟是否可以作为视频的参考
+        bool hasAudioReferenceLocked() const;
         int64_t nowLocked() const;
         int64_t clockValueLocked(const Clock &clock, bool limitElapsed) const;
         int64_t clockValueAtLocked(const Clock &clock, bool limitElapsed, int64_t timeUS) const;

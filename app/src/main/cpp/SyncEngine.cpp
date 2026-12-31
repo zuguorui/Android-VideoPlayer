@@ -1,6 +1,7 @@
 #include "PlayerCore.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "base/FFmpegDecoder.h"
 #include "platform/Log.h"
@@ -18,7 +19,18 @@ static constexpr int64_t SYNC_WAIT_VIDEO_US = 150 * 1000;
 static constexpr int64_t SYNC_JUMP_US = 1000 * 1000;
 /// 音频最多等待视频的时间。视频一直解不出来时也要能听到声音
 static constexpr int64_t MAX_AUDIO_BLOCK_US = 2000 * 1000;
-/// 视频时钟与实际显示的帧偏差超过这个值时，重新对齐
+/// 起播时视频最多等待音频的时间
+static constexpr int64_t MAX_VIDEO_BLOCK_US = 1000 * 1000;
+/// 视频时钟和音频时钟的平均偏差超过这个值时，微调视频时钟的速度，直到偏差小于SYNC_ADJUSTED_US。
+/// 在这之内不处理：音频时钟自己就有几十毫秒的抖动，而画面均匀比这点偏差更重要
+static constexpr int64_t SYNC_ADJUST_US = 100 * 1000;
+static constexpr int64_t SYNC_ADJUSTED_US = 10 * 1000;
+static constexpr double SYNC_ADJUST_SPEED = 0.05;
+/// 偏差超过这个值时，视频时钟直接对齐音频。例如音频断供或者时间戳跳变
+static constexpr int64_t SYNC_ALIGN_US = 500 * 1000;
+/// 滑动平均的长度，每次vsync计算一次，相当于0.5~1秒
+static constexpr int SYNC_AVERAGE_COUNT = 64;
+/// 没有音频参考时，视频时钟与实际显示的帧偏差超过这个值，重新对齐
 static constexpr int64_t VIDEO_CLOCK_REBASE_US = 100 * 1000;
 /// 音频比视频时钟提前这么多就可以开始送出，抵消取数据的周期
 static constexpr int64_t AUDIO_START_AHEAD_US = 40 * 1000;
@@ -35,6 +47,8 @@ void PlayerCore::SyncEngine::reset() {
         delete pendingVideoFrame;
         pendingVideoFrame = nullptr;
         firstVideoShown = false;
+        firstVideoReady = false;
+        videoBlockedSinceUS = 0;
         starveAudio = false;
         lastShownVideoPts = 0;
         videoEOS = false;
@@ -46,10 +60,12 @@ void PlayerCore::SyncEngine::reset() {
         audioBlockedSinceUS = 0;
         audioDraining = false;
         audioEOS = false;
+        audioStartsLate = false;
     }
     lock_guard<mutex> lock(clockMutex);
     audioClock = Clock();
     videoClock = Clock();
+    averageDiffUS = 0;
     clockJumpedBack = false;
 }
 
@@ -84,7 +100,7 @@ int64_t PlayerCore::SyncEngine::clockValueAtLocked(const Clock &clock, bool limi
     if (limitElapsed) {
         elapsed = min(elapsed, clock.maxElapsedUS);
     }
-    return clock.ptsUS + elapsed;
+    return clock.ptsUS + (int64_t) (elapsed * clock.speed);
 }
 
 bool PlayerCore::SyncEngine::getMediaClock(int64_t &ptsUS) {
@@ -96,7 +112,8 @@ bool PlayerCore::SyncEngine::getMediaClockAt(int64_t timeUS, int64_t &ptsUS) {
     if (!running) {
         timeUS = frozenAtUS;
     }
-    if (owner->hasAudio && audioClock.valid) {
+    // 音频结束后以视频为准，没有视频时才继续使用音频时钟
+    if (hasAudioReferenceLocked() || (audioClock.valid && !videoClock.valid)) {
         // 音频断供时时钟要停下来；数据已经全部送出则自由前进，让剩下的视频继续播放
         ptsUS = clockValueAtLocked(audioClock, !audioDraining, timeUS);
         return true;
@@ -108,11 +125,35 @@ bool PlayerCore::SyncEngine::getMediaClockAt(int64_t timeUS, int64_t &ptsUS) {
     return false;
 }
 
+bool PlayerCore::SyncEngine::getVideoClockAt(int64_t timeUS, int64_t &ptsUS) {
+    lock_guard<mutex> lock(clockMutex);
+    if (!videoClock.valid) {
+        return false;
+    }
+    ptsUS = clockValueAtLocked(videoClock, false, running ? timeUS : frozenAtUS);
+    return true;
+}
+
+void PlayerCore::SyncEngine::setVideoClockLocked(int64_t ptsUS, int64_t timeUS, double speed) {
+    videoClock.valid = true;
+    videoClock.ptsUS = ptsUS;
+    videoClock.updateTimeUS = timeUS;
+    videoClock.speed = speed;
+    averageDiffUS = 0;
+}
+
+bool PlayerCore::SyncEngine::hasAudioReferenceLocked() const {
+    return owner->hasAudio && audioClock.valid && !audioEOS;
+}
+
 void PlayerCore::SyncEngine::updateAudioPtsImpl(int64_t ptsUS, int64_t durationUS) {
     {
         lock_guard<mutex> lock(clockMutex);
         if (audioClock.valid && ptsUS < clockValueLocked(audioClock, true) - SYNC_JUMP_US) {
             LOGW(TAG, "audio pts jumps back to %.3f s", ptsUS / 1000000.0);
+            if (videoClock.valid) {
+                setVideoClockLocked(ptsUS, nowLocked());
+            }
             clockJumpedBack = true;
         }
         audioClock.valid = true;
@@ -127,10 +168,9 @@ void PlayerCore::SyncEngine::updateVideoPtsImpl(int64_t ptsUS) {
     {
         lock_guard<mutex> lock(clockMutex);
         // 正常情况下时钟自由前进，而不是每帧都对齐，否则显示的抖动会累积成整体变慢
-        if (!videoClock.valid || llabs(clockValueLocked(videoClock, false) - ptsUS) > VIDEO_CLOCK_REBASE_US) {
-            videoClock.valid = true;
-            videoClock.ptsUS = ptsUS;
-            videoClock.updateTimeUS = nowLocked();
+        if (!videoClock.valid || (!hasAudioReferenceLocked() &&
+                                  llabs(clockValueLocked(videoClock, false) - ptsUS) > VIDEO_CLOCK_REBASE_US)) {
+            setVideoClockLocked(ptsUS, nowLocked());
         }
     }
     owner->maybeReportProgress();
@@ -149,8 +189,8 @@ bool PlayerCore::SyncEngine::shouldHoldAudio(int64_t ptsUS) {
         return false;
     }
 
-    // 画面出来之前不放声音；视频解码跟不上时，停下来等
-    if (!firstVideoShown || starveAudio) {
+    // 画面解出来之前不放声音；视频解码跟不上时，停下来等
+    if (!firstVideoReady || starveAudio) {
         const int64_t now = getSteadyClockMicros();
         if (audioBlockedSinceUS == 0) {
             audioBlockedSinceUS = now;
@@ -159,10 +199,16 @@ bool PlayerCore::SyncEngine::shouldHoldAudio(int64_t ptsUS) {
     }
     audioBlockedSinceUS = 0;
 
-    // 音频比视频开始得晚，等视频时钟走到这里再开始
     lock_guard<mutex> lock(clockMutex);
-    return !audioClock.valid && videoClock.valid &&
-           ptsUS > clockValueLocked(videoClock, false) + AUDIO_START_AHEAD_US;
+    if (audioClock.valid) {
+        return false;
+    }
+    // 音频比视频开始得晚，等视频时钟走到这里再开始
+    if (videoClock.valid) {
+        return ptsUS > clockValueLocked(videoClock, false) + AUDIO_START_AHEAD_US;
+    }
+    audioStartsLate = ptsUS > firstVideoPts + AUDIO_START_AHEAD_US;
+    return audioStartsLate;
 }
 
 FrameWrapper *PlayerCore::SyncEngine::requireAudioImpl() {
@@ -212,22 +258,85 @@ FrameWrapper *PlayerCore::SyncEngine::requireAudioImpl() {
 
 // region video
 
+bool PlayerCore::SyncEngine::shouldHoldVideo(int64_t timeUS) {
+    lock_guard<mutex> lock(clockMutex);
+    if (audioEOS && !firstVideoShown) {
+        // seek到音频结束之后的位置时，仍然可能读到音频的最后一小段，时钟会停在很早的地方，不能用它
+        videoClock = Clock();
+        return false;
+    }
+    if (videoClock.valid || !owner->hasAudio || audioStartsLate) {
+        return false;
+    }
+    if (audioClock.valid) {
+        // 此时声音还在设备的缓存里，第一帧会等到声音真正播出来时才显示
+        setVideoClockLocked(clockValueAtLocked(audioClock, true, timeUS), timeUS);
+        return false;
+    }
+    const int64_t now = getSteadyClockMicros();
+    if (videoBlockedSinceUS == 0) {
+        videoBlockedSinceUS = now;
+    }
+    if (now - videoBlockedSinceUS < MAX_VIDEO_BLOCK_US) {
+        return true;
+    }
+    LOGW(TAG, "audio does not start, play video first");
+    return false;
+}
+
+void PlayerCore::SyncEngine::correctVideoClock(int64_t timeUS) {
+    lock_guard<mutex> lock(clockMutex);
+    if (!videoClock.valid) {
+        return;
+    }
+    const int64_t videoPts = clockValueAtLocked(videoClock, false, timeUS);
+    if (!hasAudioReferenceLocked()) {
+        averageDiffUS = 0;
+        if (videoClock.speed != 1) {
+            setVideoClockLocked(videoPts, timeUS);
+        }
+        return;
+    }
+
+    const int64_t audioPts = clockValueAtLocked(audioClock, !audioDraining, timeUS);
+    const int64_t diff = videoPts - audioPts;
+    if (llabs(diff) > SYNC_ALIGN_US) {
+        LOGI(TAG, "align video clock to audio, diff = %.1f ms", diff / 1000.0);
+        setVideoClockLocked(audioPts, timeUS);
+        return;
+    }
+
+    averageDiffUS += (diff - averageDiffUS) / SYNC_AVERAGE_COUNT;
+    if (videoClock.speed == 1) {
+        if (fabs(averageDiffUS) > SYNC_ADJUST_US) {
+            LOGI(TAG, "start adjusting video clock, diff = %.1f ms", averageDiffUS / 1000);
+            const double average = averageDiffUS;
+            setVideoClockLocked(videoPts, timeUS, average > 0 ? 1 - SYNC_ADJUST_SPEED : 1 + SYNC_ADJUST_SPEED);
+            averageDiffUS = average;
+        }
+    } else if (videoClock.speed < 1 ? averageDiffUS < SYNC_ADJUSTED_US : averageDiffUS > -SYNC_ADJUSTED_US) {
+        LOGI(TAG, "stop adjusting video clock, diff = %.1f ms", averageDiffUS / 1000);
+        setVideoClockLocked(videoPts, timeUS);
+    }
+}
+
 FrameWrapper *PlayerCore::SyncEngine::requireVideoImpl(int64_t timeUS) {
     lock_guard<mutex> lock(videoMutex);
     if (!canTakeFrames() || videoEOS) {
+        videoBlockedSinceUS = 0;
         return nullptr;
     }
+    correctVideoClock(timeUS);
 
     while (true) {
-        int64_t clock = 0;
-        const bool clockValid = getMediaClockAt(timeUS, clock);
-
         if (!pendingVideoFrame) {
             pendingVideoFrame = owner->decoder->requireVideo();
         }
         if (!pendingVideoFrame) {
             // 只有确实没有解出帧才算落后。如果手里有帧只是没到时间，说明视频本身帧间隔就很长
-            if (firstVideoShown && clockValid && clock - lastShownVideoPts > SYNC_WAIT_VIDEO_US) {
+            int64_t mediaClock = 0;
+            if (firstVideoShown && getMediaClockAt(timeUS, mediaClock) &&
+                mediaClock - lastShownVideoPts > SYNC_WAIT_VIDEO_US) {
                 starveAudio = true;
             }
             return nullptr;
@@ -243,10 +352,21 @@ FrameWrapper *PlayerCore::SyncEngine::requireVideoImpl(int64_t timeUS) {
             return nullptr;
         }
 
-        // 时钟还没有建立，说明这是第一帧，立即显示
-        if (clockValid) {
-            const int64_t pts = pendingVideoFrame->pts();
-            if (clockJumpedBack) {
+        const int64_t pts = pendingVideoFrame->pts();
+        if (!firstVideoReady) {
+            firstVideoPts = pts;
+            firstVideoReady = true;
+        }
+        if (shouldHoldVideo(timeUS)) {
+            return nullptr;
+        }
+
+        // 要先于时钟读取，这样发现回退时，读到的一定是回退之后的时钟
+        const bool jumpedBack = clockJumpedBack;
+        int64_t clock = 0;
+        // 时钟还没有建立，说明视频不用等音频，第一帧立即显示
+        if (getVideoClockAt(timeUS, clock)) {
+            if (jumpedBack) {
                 if (pts > clock + SYNC_JUMP_US) {
                     delete pendingVideoFrame;
                     pendingVideoFrame = nullptr;

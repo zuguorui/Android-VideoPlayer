@@ -19,11 +19,8 @@
 
 using namespace std;
 
-/// 每隔多少次回调查询一次输出延迟
-static constexpr int LATENCY_QUERY_INTERVAL = 32;
-/// 延迟变化小于这个值时忽略，避免时钟抖动
-static constexpr int64_t LATENCY_TOLERANCE_US = 10 * 1000;
-static constexpr int64_t MAX_LATENCY_US = 1000 * 1000;
+/// 数据离开设备缓存之后，系统和硬件还需要的时间。不包含蓝牙这类外部设备的延迟
+static constexpr int64_t DEVICE_LATENCY_US = 20 * 1000;
 
 class OboePlayer::Stream : public oboe::AudioStreamDataCallback,
                            public oboe::AudioStreamErrorCallback,
@@ -85,7 +82,6 @@ public:
         auto *out = (float *) audioData;
         const int channels = oboeStream->getChannelCount();
         const int sampleRate = oboeStream->getSampleRate();
-        updateLatency(oboeStream);
 
         lock_guard<mutex> lock(dataMutex);
         int filled = 0;
@@ -152,8 +148,8 @@ private:
     int converterSampleRate = 0;
     int converterFormat = AV_SAMPLE_FMT_NONE;
 
-    // 只在回调线程访问
-    int latencyCountdown = 0;
+    /// 数据从写入到听到的时间，打开设备时确定。
+    /// 不实时查询：查到的值会来回跳几十毫秒，而音画差几十毫秒并不明显
     int64_t latencyUS = 0;
 
     bool openStreamLocked() {
@@ -168,6 +164,9 @@ private:
 
         lock_guard<mutex> lock(dataMutex);
         dropFrameLocked();
+        latencyUS = (int64_t) audioStream->getBufferSizeInFrames() * 1000000 / audioStream->getSampleRate() +
+                    DEVICE_LATENCY_US;
+        LOGI(TAG, "latency = %.1f ms", latencyUS / 1000.0);
         // 重新打开后设备的参数可能不同
         converter.reset();
         converterFormat = AV_SAMPLE_FMT_NONE;
@@ -283,30 +282,6 @@ private:
     void reserveBuffer(size_t size) {
         if (pcmBuffer.size() < size) {
             pcmBuffer.resize(size);
-        }
-    }
-
-    void updateLatency(oboe::AudioStream *oboeStream) {
-        if (latencyCountdown-- > 0) {
-            return;
-        }
-        latencyCountdown = LATENCY_QUERY_INTERVAL;
-        auto result = oboeStream->calculateLatencyMillis();
-        int64_t latency;
-        if (result) {
-            latency = (int64_t) (result.value() * 1000);
-        } else if (latencyUS == 0) {
-            // 刚启动时还查不到，先用缓存大小估计，并尽快重试
-            latency = (int64_t) oboeStream->getBufferSizeInFrames() * 1000000 / oboeStream->getSampleRate();
-            latencyCountdown = 2;
-        } else {
-            latencyCountdown = 2;
-            return;
-        }
-        latency = clamp<int64_t>(latency, 0, MAX_LATENCY_US);
-        if (llabs(latency - latencyUS) > LATENCY_TOLERANCE_US) {
-            LOGD(TAG, "latency = %.1f ms", latency / 1000.0);
-            latencyUS = latency;
         }
     }
 };
