@@ -41,6 +41,8 @@ PlayerCore ──┬─ FFmpegDecoder            读流、解码、帧队列，�
 
 音视频都是**拉模式**：音频在oboe的数据回调里调用`requireAudio`，视频在每次vsync时调用`requireVideo`，由SyncEngine决定这一次给不给帧；真正输出后，再通过`updatePtsUS`更新时钟。
 
+视频用vsync的时间选帧，而不是渲染线程醒来的时间；送出时再用`eglPresentationTimeANDROID`指定在之后第几个vsync显示，并留够绘制和系统合成的时间。这样绘制快慢不影响画面实际显示的时刻，每一帧停留的时间才是均匀的。
+
 ### 打开
 
 ```

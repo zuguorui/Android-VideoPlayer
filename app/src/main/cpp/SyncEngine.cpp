@@ -76,7 +76,11 @@ void PlayerCore::SyncEngine::setRunning(bool run) {
 }
 
 int64_t PlayerCore::SyncEngine::clockValueLocked(const Clock &clock, bool limitElapsed) const {
-    int64_t elapsed = max<int64_t>(0, nowLocked() - clock.updateTimeUS);
+    return clockValueAtLocked(clock, limitElapsed, nowLocked());
+}
+
+int64_t PlayerCore::SyncEngine::clockValueAtLocked(const Clock &clock, bool limitElapsed, int64_t timeUS) const {
+    int64_t elapsed = max<int64_t>(0, timeUS - clock.updateTimeUS);
     if (limitElapsed) {
         elapsed = min(elapsed, clock.maxElapsedUS);
     }
@@ -84,14 +88,21 @@ int64_t PlayerCore::SyncEngine::clockValueLocked(const Clock &clock, bool limitE
 }
 
 bool PlayerCore::SyncEngine::getMediaClock(int64_t &ptsUS) {
+    return getMediaClockAt(getSteadyClockMicros(), ptsUS);
+}
+
+bool PlayerCore::SyncEngine::getMediaClockAt(int64_t timeUS, int64_t &ptsUS) {
     lock_guard<mutex> lock(clockMutex);
+    if (!running) {
+        timeUS = frozenAtUS;
+    }
     if (owner->hasAudio && audioClock.valid) {
         // 音频断供时时钟要停下来；数据已经全部送出则自由前进，让剩下的视频继续播放
-        ptsUS = clockValueLocked(audioClock, !audioDraining);
+        ptsUS = clockValueAtLocked(audioClock, !audioDraining, timeUS);
         return true;
     }
     if (videoClock.valid) {
-        ptsUS = clockValueLocked(videoClock, false);
+        ptsUS = clockValueAtLocked(videoClock, false, timeUS);
         return true;
     }
     return false;
@@ -201,7 +212,7 @@ FrameWrapper *PlayerCore::SyncEngine::requireAudioImpl() {
 
 // region video
 
-FrameWrapper *PlayerCore::SyncEngine::requireVideoImpl() {
+FrameWrapper *PlayerCore::SyncEngine::requireVideoImpl(int64_t timeUS) {
     lock_guard<mutex> lock(videoMutex);
     if (!canTakeFrames() || videoEOS) {
         return nullptr;
@@ -209,7 +220,7 @@ FrameWrapper *PlayerCore::SyncEngine::requireVideoImpl() {
 
     while (true) {
         int64_t clock = 0;
-        const bool clockValid = getMediaClock(clock);
+        const bool clockValid = getMediaClockAt(timeUS, clock);
 
         if (!pendingVideoFrame) {
             pendingVideoFrame = owner->decoder->requireVideo();
@@ -274,8 +285,8 @@ void PlayerCore::SyncEngine::updateAudioPts(void *userData, int64_t ptsUS, int64
     static_cast<SyncEngine *>(userData)->updateAudioPtsImpl(ptsUS, durationUS);
 }
 
-FrameWrapper *PlayerCore::SyncEngine::requireVideo(void *userData) {
-    return static_cast<SyncEngine *>(userData)->requireVideoImpl();
+FrameWrapper *PlayerCore::SyncEngine::requireVideo(void *userData, int64_t timeUS) {
+    return static_cast<SyncEngine *>(userData)->requireVideoImpl(timeUS);
 }
 
 void PlayerCore::SyncEngine::updateVideoPts(void *userData, int64_t ptsUS) {

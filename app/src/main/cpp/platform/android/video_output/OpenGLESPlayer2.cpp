@@ -7,6 +7,7 @@
 #include <chrono>
 
 #include "platform/Log.h"
+#include "util/utils.h"
 
 #define TAG "OpenGLESPlayer2"
 
@@ -14,6 +15,15 @@ using namespace std;
 
 /// 画面更新很少时，系统会降低vsync回调的频率（实测间隔可达80ms）。超过这个时间没有回调就主动检查一次，避免显示滞后
 static constexpr auto VSYNC_TIMEOUT = chrono::milliseconds(20);
+/// 从vsync到画面显示至少要留的时间，包括取图像和绘制（实测最多约6ms），以及系统合成需要的提前量（约13~17ms）。
+/// 留少了，送帧的时刻会落在合成的截止点附近，有的帧赶上有的赶不上，画面停留的时间就忽长忽短
+static constexpr int64_t MIN_PRESENT_LEAD_NS = 23 * 1000 * 1000;
+
+static int64_t choosePresentTime(int64_t vsyncTimeNS, int64_t periodNS) {
+    const int64_t count = (MIN_PRESENT_LEAD_NS + periodNS - 1) / periodNS;
+    // 系统会在不早于指定时间的第一个vsync显示。提前半个周期，避免微小的误差导致错过目标
+    return vsyncTimeNS + count * periodNS - periodNS / 2;
+}
 
 OpenGLESPlayer2::OpenGLESPlayer2(ANativeWindow *window) : window(window) {
     ANativeWindow_acquire(window);
@@ -124,6 +134,7 @@ void OpenGLESPlayer2::renderLoop() {
         }
 
         bool shouldRender;
+        int64_t timeNS = 0, presentTimeNS = 0;
         {
             unique_lock<mutex> lock(wakeMutex);
             auto awake = [this] { return wakeRequested || vsyncArrived; };
@@ -134,11 +145,17 @@ void OpenGLESPlayer2::renderLoop() {
                 wakeCond.wait(lock, awake);
             }
             shouldRender = vsyncArrived || timeout;
+            if (vsyncArrived) {
+                timeNS = vsyncTimeNS;
+                presentTimeNS = choosePresentTime(vsyncTimeNS, vsyncPeriodNS);
+            } else {
+                timeNS = getSteadyClockMicros() * 1000;
+            }
             wakeRequested = false;
             vsyncArrived = false;
         }
         if (shouldRender && running && !exitFlag) {
-            renderFrame();
+            renderFrame(timeNS, presentTimeNS);
         }
     }
 
@@ -148,21 +165,23 @@ void OpenGLESPlayer2::renderLoop() {
     LOGD(TAG, "render loop exit");
 }
 
-void OpenGLESPlayer2::onVsync() {
+void OpenGLESPlayer2::onVsync(int64_t timeNS, int64_t periodNS) {
     {
         lock_guard<mutex> lock(wakeMutex);
         vsyncArrived = true;
+        vsyncTimeNS = timeNS;
+        vsyncPeriodNS = periodNS;
     }
     wakeCond.notify_one();
 }
 
-void OpenGLESPlayer2::renderFrame() {
+void OpenGLESPlayer2::renderFrame(int64_t timeNS, int64_t presentTimeNS) {
     lock_guard<mutex> lock(renderMutex);
-    FrameWrapper *frame = callback.requireVideo(callback.userData);
+    FrameWrapper *frame = callback.requireVideo(callback.userData, timeNS / 1000);
     if (!frame) {
         return;
     }
-    if (render->refresh(frame)) {
+    if (render->refresh(frame, presentTimeNS)) {
         failedCount = 0;
     } else if (failedCount++ % 60 == 0) {
         // Surface销毁后（例如退到后台）每一帧都会失败，避免刷屏

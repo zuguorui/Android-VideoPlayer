@@ -18,8 +18,9 @@ struct VideoOutputCallback {
     void *userData = nullptr;
     /// 刚刚显示出来的视频帧时间戳
     void (*updatePtsUS)(void *userData, int64_t ptsUS) = nullptr;
-    /// 取当前时刻应该显示的一帧，返回的对象归调用者所有。还没到时间或没有数据时返回空
-    FrameWrapper *(*requireVideo)(void *userData) = nullptr;
+    /// 取timeUS时刻应该显示的一帧，返回的对象归调用者所有。还没到时间或没有数据时返回空。
+    /// timeUS使用steady_clock，应传入vsync的时间而不是当前时间，否则线程唤醒的早晚会影响选帧
+    FrameWrapper *(*requireVideo)(void *userData, int64_t timeUS) = nullptr;
 };
 
 /**

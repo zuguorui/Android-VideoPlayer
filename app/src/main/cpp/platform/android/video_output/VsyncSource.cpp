@@ -1,9 +1,14 @@
 #include "VsyncSource.h"
 
+#include <algorithm>
 #include <future>
 #include <thread>
 
 using namespace std;
+
+/// 超出这个范围的间隔不是正常的刷新周期，例如画面更新很少时系统会降低回调的频率
+static constexpr int64_t MIN_PERIOD_NS = 3 * 1000 * 1000;
+static constexpr int64_t MAX_PERIOD_NS = 35 * 1000 * 1000;
 
 VsyncSource &VsyncSource::instance() {
     // 线程常驻，所以实例也不销毁
@@ -52,11 +57,29 @@ void VsyncSource::loop() {
     }
 }
 
-void VsyncSource::onFrame(long, void *data) {
+void VsyncSource::updatePeriod(int64_t frameTimeNS) {
+    const int64_t interval = frameTimeNS - lastFrameTimeNS;
+    lastFrameTimeNS = frameTimeNS;
+    if (interval < MIN_PERIOD_NS || interval > MAX_PERIOD_NS) {
+        return;
+    }
+    intervalsNS[intervalIndex] = interval;
+    intervalIndex = (intervalIndex + 1) % INTERVAL_COUNT;
+    int64_t smallest = interval;
+    for (int64_t value : intervalsNS) {
+        if (value > 0) {
+            smallest = min(smallest, value);
+        }
+    }
+    periodNS = smallest;
+}
+
+void VsyncSource::onFrame(long frameTimeNanos, void *data) {
     auto *self = static_cast<VsyncSource *>(data);
     self->requested = false;
+    self->updatePeriod(frameTimeNanos);
     lock_guard<std::mutex> lock(self->mutex);
     for (IVsyncListener *listener : self->listeners) {
-        listener->onVsync();
+        listener->onVsync(frameTimeNanos, self->periodNS);
     }
 }

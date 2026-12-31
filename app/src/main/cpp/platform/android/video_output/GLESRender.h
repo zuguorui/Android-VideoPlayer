@@ -30,8 +30,9 @@ public:
 
     void setScaleType(ScaleType type);
 
-    /// 显示一帧。第一帧到来时才创建EGL环境，因为只有此时格式才是确定的
-    bool refresh(const FrameWrapper *frame);
+    /// 显示一帧，presentTimeNS见EGLWindow::swapBuffer。
+    /// 第一帧到来时才创建EGL环境，因为只有此时格式才是确定的
+    bool refresh(const FrameWrapper *frame, int64_t presentTimeNS);
 
     /// 重新绘制当前的画面，用于尺寸或缩放方式变化后
     void redraw();
@@ -62,5 +63,5 @@ private:
     bool prepareWindow(const FrameWrapper *frame);
     bool prepareRenderLogic(const FrameWrapper *frame);
     void releaseRenderLogic();
-    bool drawAndSwap();
+    bool drawAndSwap(int64_t presentTimeNS = 0);
 };

@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <cstdint>
+
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <android/native_window.h>
@@ -30,7 +32,11 @@ public:
 
     void release();
 
-    bool swapBuffer();
+    /**
+     * 显示画好的内容。
+     * @param presentTimeNS 希望什么时候显示（steady_clock），系统会在不早于它的第一个vsync显示。0表示尽快显示
+     */
+    bool swapBuffer(int64_t presentTimeNS = 0);
 
     bool isReady() const;
 
@@ -45,6 +51,8 @@ private:
     EGLContext context = EGL_NO_CONTEXT;
     EGLSurface surface = EGL_NO_SURFACE;
     AVColorTransferCharacteristic outputTrc = AVCOL_TRC_UNSPECIFIED;
+    /// 不支持时为空，画面总是尽快显示
+    PFNEGLPRESENTATIONTIMEANDROIDPROC setPresentationTime = nullptr;
 
     bool createWithConfig(ANativeWindow *nativeWindow, int colorSize, int alphaSize, EGLint colorSpace);
     bool chooseConfig(int colorSize, int alphaSize, EGLConfig &config) const;

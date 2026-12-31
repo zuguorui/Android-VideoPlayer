@@ -52,11 +52,13 @@ private:
 
     std::thread *renderThread = nullptr;
 
-    /// 用来唤醒渲染线程，保护wakeRequested和vsyncArrived
+    /// 用来唤醒渲染线程，保护wakeRequested和vsync相关的成员
     std::mutex wakeMutex;
     std::condition_variable wakeCond;
     bool wakeRequested = false;
     bool vsyncArrived = false;
+    int64_t vsyncTimeNS = 0;
+    int64_t vsyncPeriodNS = 0;
 
     std::atomic_bool exitFlag{false};
     std::atomic_bool running{false};
@@ -76,7 +78,8 @@ private:
 
     void renderLoop();
 
-    void onVsync() override;
+    void onVsync(int64_t timeNS, int64_t periodNS) override;
 
-    void renderFrame();
+    /// timeNS：用来选帧的时间；presentTimeNS：希望什么时候显示，0表示尽快
+    void renderFrame(int64_t timeNS, int64_t presentTimeNS);
 };

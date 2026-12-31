@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "platform/Log.h"
+#include "util/utils.h"
 
 #define TAG "EGLWindow"
 
@@ -63,6 +64,12 @@ bool EGLWindow::create(ANativeWindow *nativeWindow, int bitDepth, AVColorTransfe
         LOGE(TAG, "init display failed, err = 0x%x", eglGetError());
         display = EGL_NO_DISPLAY;
         return false;
+    }
+    if (hasExtension(display, "EGL_ANDROID_presentation_time")) {
+        setPresentationTime = (PFNEGLPRESENTATIONTIMEANDROIDPROC) eglGetProcAddress("eglPresentationTimeANDROID");
+    }
+    if (!setPresentationTime) {
+        LOGW(TAG, "presentation time is not supported");
     }
 
     if (bitDepth > 8) {
@@ -173,8 +180,15 @@ void EGLWindow::release() {
     display = EGL_NO_DISPLAY;
 }
 
-bool EGLWindow::swapBuffer() {
-    return isReady() && eglSwapBuffers(display, surface);
+bool EGLWindow::swapBuffer(int64_t presentTimeNS) {
+    if (!isReady()) {
+        return false;
+    }
+    if (setPresentationTime) {
+        // 设置之后会一直保留，所以尽快显示时也要更新
+        setPresentationTime(display, surface, presentTimeNS > 0 ? presentTimeNS : getSteadyClockMicros() * 1000);
+    }
+    return eglSwapBuffers(display, surface);
 }
 
 bool EGLWindow::isReady() const {

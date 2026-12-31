@@ -100,7 +100,7 @@ bool GLESRender::prepareRenderLogic(const FrameWrapper *frame) {
     return true;
 }
 
-bool GLESRender::refresh(const FrameWrapper *frame) {
+bool GLESRender::refresh(const FrameWrapper *frame, int64_t presentTimeNS) {
     if (!prepareWindow(frame) || !prepareRenderLogic(frame)) {
         return false;
     }
@@ -110,7 +110,7 @@ bool GLESRender::refresh(const FrameWrapper *frame) {
     renderLogic->setFrameSize(frame->width(), frame->height());
     renderLogic->setRotation(videoFormat.rotate);
     hasContent = true;
-    return drawAndSwap();
+    return drawAndSwap(presentTimeNS);
 }
 
 void GLESRender::redraw() {
@@ -119,7 +119,7 @@ void GLESRender::redraw() {
     }
 }
 
-bool GLESRender::drawAndSwap() {
+bool GLESRender::drawAndSwap(int64_t presentTimeNS) {
     int width = screenWidth, height = screenHeight;
     if (width <= 0 || height <= 0) {
         // 外部没有设置过尺寸
@@ -128,7 +128,7 @@ bool GLESRender::drawAndSwap() {
     renderLogic->setScreenSize(width, height);
     renderLogic->setScaleType(scaleType);
     renderLogic->draw();
-    return eglWindow.swapBuffer();
+    return eglWindow.swapBuffer(presentTimeNS);
 }
 
 void GLESRender::releaseRenderLogic() {

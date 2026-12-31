@@ -89,7 +89,7 @@ public:
 
         static FrameWrapper *requireAudio(void *userData);
         static void updateAudioPts(void *userData, int64_t ptsUS, int64_t durationUS);
-        static FrameWrapper *requireVideo(void *userData);
+        static FrameWrapper *requireVideo(void *userData, int64_t timeUS);
         static void updateVideoPts(void *userData, int64_t ptsUS);
 
     private:
@@ -132,15 +132,18 @@ public:
         std::atomic_bool videoEOS{false};
 
         FrameWrapper *requireAudioImpl();
-        FrameWrapper *requireVideoImpl();
+        FrameWrapper *requireVideoImpl(int64_t timeUS);
         void updateAudioPtsImpl(int64_t ptsUS, int64_t durationUS);
         void updateVideoPtsImpl(int64_t ptsUS);
 
         bool shouldHoldAudio(int64_t ptsUS);
         bool canTakeFrames() const;
 
+        /// timeUS时刻的媒体时钟，时间使用steady_clock
+        bool getMediaClockAt(int64_t timeUS, int64_t &ptsUS);
         int64_t nowLocked() const;
         int64_t clockValueLocked(const Clock &clock, bool limitElapsed) const;
+        int64_t clockValueAtLocked(const Clock &clock, bool limitElapsed, int64_t timeUS) const;
     };
 
 private:
